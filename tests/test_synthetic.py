@@ -1,0 +1,97 @@
+"""End-to-end smoke test on a small synthetic dataset (about a minute, no network)."""
+import numpy as np
+import pandas as pd
+import pytest
+
+import hsyn
+from hsyn import evaluate, finishing, fm, meta, project, rapm, rows, special
+
+from synth import make
+
+YRS = [2021, 2022, 2023]
+
+
+@pytest.fixture(scope="module")
+def data(tmp_path_factory):
+    d = tmp_path_factory.mktemp("data")
+    make(d, seasons=YRS)
+    hsyn.set_data_dir(d)
+    return d
+
+
+def test_rows(data):
+    r = rows.load_ev2(YRS)
+    assert len(r) % 2 == 0 and set(r.home) == {0, 1}
+    assert (r.off.map(len) == 5).all() and {"post_pp", "post_pk"} <= set(r.columns)
+    rp = rows.load_pp(YRS)
+    assert set(rp.stg) <= {"5v4", "5v3", "4v3"}
+
+
+def test_loglink_recovers_signal(data):
+    eff = rapm.fit_ll(YRS)
+    assert np.isfinite(eff.off).all() and eff.off.std() > 0
+
+
+def test_fm_and_projection(data):
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    assert m["U"].shape[1] == 2 and np.isfinite(m["U"].values).all()
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    pp = special.fit_pp(YRS, m["eff"])
+    assert np.isfinite([pp["k_o"], pp["k_d"]]).all()
+    inp = project.inputs_final(2023, m, pp, ff)
+    model = project.TeamModel(2023, inp, meta.season_scores(2023), s)
+    rt = model.rating()
+    assert 0.5 < model.c < 2 and abs(rt.O5.mean()) < 1e-12 and np.isclose(rt.F.mean(), 1)
+    st0 = pd.DataFrame(dict(pts=0, gp=0, otl=0, div="A", conf="E"), index=model.teams)
+    fut = meta.season_scores(2023)[["home", "away"]]
+    pts = project.simulate(st0, fut, model, NS=200, tau=0.2)
+    assert pts.shape == (200, len(model.teams))
+    assert np.isclose(pts.sum(1).mean() / len(fut), 2.2, atol=0.05)
+
+
+def test_backtest_v2_runs(data):
+    s = finishing.shots_with_goalies(YRS)
+    bt = evaluate.backtest_v2(2023, s)
+    assert set(["v1", "v1+pp", "v1+fg", "v2", "y"]) <= set(bt.columns)
+    assert bt[["v1", "v2"]].apply(lambda c: c.between(0, 1).all()).all()
+
+
+def _fake_api(monkeypatch):
+    """Replace the NHL schedule / standings endpoints by tables built from the synthetic scores."""
+    sc = meta.season_scores(2023).sort_index()
+    dates = pd.Series(pd.date_range("2023-10-10", periods=len(sc), freq="D").strftime("%Y-%m-%d"), index=sc.index)
+    sch = sc[["home", "away"]].assign(date=dates, state="OFF")
+    teams = sorted(set(sc.home) | set(sc.away))
+    divs = {t: ("A" if i < len(teams) // 2 else "B") for i, t in enumerate(teams)}
+
+    def standings(date=None):
+        g = sc[dates <= (date or dates.max())]
+        rows = {t: dict(pts=0, gp=0, otl=0, gf=0, ga=0) for t in teams}
+        for _, x in g.iterrows():
+            hw = x.hs >= x.as_                         # synthetic ties go to the home team in OT
+            ot = x.hs == x.as_
+            for t, gf, ga, w in ((x.home, x.hs, x.as_, hw), (x.away, x.as_, x.hs, not hw)):
+                d = rows[t]
+                d["gp"] += 1; d["gf"] += gf; d["ga"] += ga
+                d["pts"] += 2 if w else (1 if ot else 0); d["otl"] += int(ot and not w)
+        st = pd.DataFrame(rows).T.astype(int).assign(div=pd.Series(divs), conf="E", clinch=None)
+        top = st.sort_values("pts", ascending=False).index[:4]
+        st.loc[top, "clinch"] = "x"
+        return st
+
+    monkeypatch.setattr(project, "schedule", lambda S: sch)
+    monkeypatch.setattr(project, "standings", standings)
+    return dates
+
+
+def test_backtest_standings(data, monkeypatch):
+    dates = _fake_api(monkeypatch)
+    s = finishing.shots_with_goalies(YRS)
+    inp = project.inputs_origin(2023, s, chemistry=True, k=2)
+    out = project.backtest_standings(2023, dates.iloc[30], inp, s, NS=300)
+    assert set(out["metrics"].index) == {"model", "pace_raw", "pace_reg", "gd_reg"}
+    assert np.isfinite(out["metrics"].values).all() and len(out["table"]) == len(out["model"].teams)
+    met, paired = project.pool_backtests([out, out])
+    assert np.isfinite(paired.values).all()

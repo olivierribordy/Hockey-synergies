@@ -1,0 +1,13 @@
+# data and caches (never versioned)
+raw/
+cache/
+*.parquet
+log_*.csv
+*.pkl
+# python
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+build/
+dist/

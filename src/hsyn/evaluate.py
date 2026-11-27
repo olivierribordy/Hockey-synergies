@@ -1,0 +1,312 @@
+"""Predictive validation: rolling-origin harness on stint rates (sections 12-17) and game backtests (24, v2).
+
+Every model is fitted on seasons 2021 ... S-1 only and evaluated on season S.
+"""
+import time
+
+import numpy as np
+import pandas as pd
+import statsmodels.api as sm
+from scipy.special import logit
+from scipy.stats import skellam
+
+from .finishing import L_FIN, fit_fin_years
+from .fm import fit_ll_fm, synergy
+from .meta import game_teams, season_scores
+from .rapm import L0, L1, fit_ll, fit_ps, forecast_effects, forecast_vals, player_part, residuals
+from .rows import load_ev, load_ev2, load_pp, player_block, read_stints
+from .special import L_PP, fit_pp
+from .value import main_team
+
+
+# ----------------------------------------------------------------------------- stint-rate harness
+
+def gain(r, e0, e1, mask=None):
+    """Weighted MSE reduction of residuals e1 vs e0, with SE from per-game sums."""
+    m = np.ones(len(r), bool) if mask is None else mask
+    d = pd.Series((r.dur.values * (e0 ** 2 - e1 ** 2))[m]).groupby(r.game.values[m]).sum()
+    W = r.dur.values[m].sum()
+    return d.sum() / W, d.std(ddof=1) * np.sqrt(len(d)) / W
+
+
+def player_diag(r, e, net):
+    """Per-player TOI (min), mean on-ice residuals (off, def, net) and QoT (mean net of the 4 teammates)."""
+    players = np.unique(np.concatenate(r.off.values))
+    pid = {p: k for k, p in enumerate(players)}
+    P = len(players)
+    Bo = player_block(r.off, pid, P, 0, 1.0)[:, :P]
+    Bd = player_block(r.dfn, pid, P, 0, 1.0)[:, :P]
+    t = r.dur.values.astype(float)
+    nv = net.reindex(players).fillna(0).values
+    To, Td = Bo.T @ t, Bd.T @ t
+    off_res, def_res = (Bo.T @ (t * e)) / To, (Bd.T @ (t * e)) / Td
+    qot = (Bo.T @ (t * (Bo @ nv)) - nv * To) / (4 * To)
+    return pd.DataFrame(dict(toi=To / 60, off_res=off_res, def_res=def_res,
+                             net_res=off_res - def_res, qot=qot), index=players)
+
+
+class Harness:
+    """Rolling-origin comparison of player models on hold-out stint rates.
+
+    For each hold-out season s, ff(train_years, s) must return pp(r) -> player part of each row of r
+    (additive scale, or log scale with resid=residuals_log). Residuals are stored in RES[name][(s, outcome)].
+    carry=True uses the carryover rows (load_ev2), as in sections 16-17.
+    """
+
+    def __init__(self, seasons=(2023, 2024, 2025), carry=True):
+        self.seasons, self.load = tuple(seasons), (load_ev2 if carry else load_ev)
+        self.EV = {(s, o): self.load([s], o) for s in self.seasons for o in ("xg", "G")}
+        self.RES = {"null": {k: residuals(r, 0.0) for k, r in self.EV.items()}}
+        self.gt = game_teams([min(self.seasons) - 1, *self.seasons])
+        self.MOVERS = {s: self.movers_for(s) for s in self.seasons}
+
+    def movers_for(self, s):
+        """Players whose main team differs between s-1 and s (>= 200 5v5 min in each)."""
+        tA, oA = main_team(self.load([s - 1], "xg"), self.gt)
+        tB, oB = main_team(self.EV[(s, "xg")], self.gt)
+        both = tA.index.intersection(tB.index)
+        both = both[(oA[both] >= 200) & (oB[both] >= 200)]
+        return set(both[tA[both] != tB[both]])
+
+    def run_model(self, name, ff, resid=residuals):
+        self.RES[name] = {}
+        for s in self.seasons:
+            t0 = time.time()
+            pp = ff(list(range(2021, s)), s)(self.EV[(s, "xg")])          # same rows for both outcomes
+            for o in ("xg", "G"):
+                self.RES[name][(s, o)] = resid(self.EV[(s, o)], pp)
+            print(f"{name}: origin {s} done ({time.time() - t0:.0f}s)")
+
+    def pgain(self, a, b, o):
+        """Pooled weighted-MSE gain of model b over model a, outcome o, with SE (per-game sums)."""
+        parts, W = [], 0.0
+        for s in self.seasons:
+            r = self.EV[(s, o)]
+            parts.append(pd.Series(r.dur.values * (self.RES[a][(s, o)] ** 2 - self.RES[b][(s, o)] ** 2))
+                         .groupby(r.game.values).sum())
+            W += r.dur.sum()
+        d = pd.concat(parts)
+        return d.sum() / W, d.std(ddof=1) * np.sqrt(len(d)) / W
+
+    def mover_gain(self, a, b):
+        """Pooled mover-score improvement of model b over model a (outcome xg), with SE over players."""
+        parts, W = [], 0.0
+        for s in self.seasons:
+            r, mv = self.EV[(s, "xg")], list(self.MOVERS[s])
+            da = player_diag(r, self.RES[a][(s, "xg")], pd.Series(dtype=float)).loc[mv]
+            db = player_diag(r, self.RES[b][(s, "xg")], pd.Series(dtype=float)).loc[mv]
+            parts.append(da.toi * (da.off_res ** 2 + da.def_res ** 2 - db.off_res ** 2 - db.def_res ** 2))
+            W += da.toi.sum()
+        d = pd.concat(parts)
+        return d.sum() / W, d.std(ddof=1) * np.sqrt(len(d)) / W
+
+
+def ff_additive(carry=True):
+    """Additive smoothed model (section 11 / 16)."""
+    def ff(train, season):
+        fx = forecast_effects(fit_ps(train, "xg", L0, L1, carry=carry), season, L0, L1)
+        return lambda r: player_part(r, fx)
+    return ff
+
+
+def ff_ll(train, season):
+    """Log-link model (player part on the log scale; use resid=residuals_log)."""
+    fx = forecast_effects(fit_ll(train), season, L0, L1)
+    return lambda r: player_part(r, fx)
+
+
+def ff_llfm_rel(kappa, k=4):
+    """Log link + chemistry with mu_U = kappa x (k-th activation threshold of each origin)."""
+    def ff(train, season):
+        m = fit_ll_fm(train, k=k, mu_rel=kappa)
+        fx = forecast_effects(m["eff"], season, L0, L1)
+        return lambda r: player_part(r, fx) + synergy(r, m["U"], np.ones(k))
+    return ff
+
+
+# ----------------------------------------------------------------------------- game backtests
+
+def league_stats(y, games=None):
+    """League constants of season y (optionally restricted to `games`): 5v5 xG/60 by side mu = {0: away, 1: home},
+    5v5 minutes per game T5, goals per game [home, away], 5v5 xG per game x5 [home, away], scores sc."""
+    r, sc = load_ev2([y], "xg"), season_scores(y)
+    if games is not None:
+        g = set(games)
+        r, sc = r[r.game.isin(g)], sc[sc.index.isin(g)]
+    mu = {h: 3600 * r.y[r.home == h].sum() / r.dur[r.home == h].sum() for h in (0, 1)}
+    T5 = r.dur.sum() / 2 / r.game.nunique() / 60
+    return dict(mu=mu, T5=T5, goals=np.array([sc.hs.mean(), sc.as_.mean()]),
+                x5=np.array([mu[1], mu[0]]) * T5 / 60, sc=sc)
+
+
+def p_home_win(lh, la):
+    """Poisson goals; ties (OT/SO) split 50/50."""
+    return (1 - skellam.cdf(0, lh, la)) + 0.5 * skellam.pmf(0, lh, la)
+
+
+def game_lambda(r, rate, st):
+    """Per game: time-averaged predicted 5v5 rate x league 5v5 time + league non-5v5 goals -> (lam_home, lam_away)."""
+    d = pd.DataFrame(dict(game=r.game.values, home=r.home.values, w=r.dur.values, wr=r.dur.values * rate))
+    a = d.groupby(["game", "home"])[["w", "wr"]].sum()
+    rg = (a.wr / a.w).unstack("home")
+    other = st["goals"] - st["x5"]
+    return rg[1] * st["T5"] / 60 + other[0], rg[0] * st["T5"] / 60 + other[1]
+
+
+def row_mean(lists, ser, default):
+    """Mean over each row's players of ser (missing players -> default)."""
+    lens = lists.map(len).values
+    rows = np.repeat(np.arange(len(lists)), lens)
+    out = np.zeros(len(lists))
+    np.add.at(out, rows, ser.reindex(np.concatenate(lists.values)).fillna(default).values)
+    return out / lens
+
+
+def raw_onice(y, k=200 * 60):
+    """Raw on-ice 5v5 xGF/60 and xGA/60 per player in season y, lightly shrunk to the league rate (k seconds)."""
+    r = load_ev2([y], "xg")
+    mu = 3600 * r.y.sum() / r.dur.sum()
+    f = pd.DataFrame(dict(player=r.off, y=r.y, t=r.dur)).explode("player").groupby("player")[["y", "t"]].sum()
+    a = pd.DataFrame(dict(player=r.dfn, y=r.y, t=r.dur)).explode("player").groupby("player")[["y", "t"]].sum()
+    return (3600 * f.y + mu * k) / (f.t + k), (3600 * a.y + mu * k) / (a.t + k), mu
+
+
+def team_prev(sc_prev, sc):
+    """Attack/defence multipliers from previous-season goals for/against (no lineups). UTA inherits ARI."""
+    tm = pd.concat([pd.DataFrame(dict(t=sc_prev.home, gf=sc_prev.hs, ga=sc_prev.as_)),
+                    pd.DataFrame(dict(t=sc_prev.away, gf=sc_prev.as_, ga=sc_prev.hs))])
+    agg, gbar = tm.groupby("t")[["gf", "ga"]].mean(), tm.gf.mean()
+    look = lambda col, t: agg[col].get(t, agg[col].get({"UTA": "ARI"}.get(t, t), gbar)) / gbar
+    lh = np.array([sc_prev.hs.mean() * look("gf", h) * look("ga", a) for h, a in zip(sc.home, sc.away)])
+    la = np.array([sc_prev.as_.mean() * look("gf", a) * look("ga", h) for h, a in zip(sc.home, sc.away)])
+    return lh, la
+
+
+def backtest_games(s):
+    """v1: home-win probabilities of every kept game of season s (home_only, team_prev, raw_onice, additive,
+    loglink), all fitted on seasons < s."""
+    train, prev = list(range(2021, s)), league_stats(s - 1)
+    r = load_ev2([s], "xg")
+    sc = season_scores(s).loc[np.unique(r.game.values)]
+    base = np.where(r.home.values == 1, prev["mu"][1], prev["mu"][0])
+    fx_ll = forecast_effects(fit_ll(train), s, L0, L1)
+    fx_add = forecast_effects(fit_ps(train, "xg", L0, L1, carry=True), s, L0, L1)
+    xgf, xga, mu_p = raw_onice(s - 1)
+    rates = {"home_only": base,
+             "raw_onice": base + (row_mean(r.off, xgf, mu_p) - mu_p) + (row_mean(r.dfn, xga, mu_p) - mu_p),
+             "additive": base + player_part(r, fx_add),
+             "loglink": base * np.exp(player_part(r, fx_ll))}
+    out = pd.DataFrame(index=sc.index)
+    for k, rate in rates.items():
+        lh, la = game_lambda(r, rate, prev)
+        out[k] = p_home_win(lh.reindex(sc.index).values, la.reindex(sc.index).values)
+    lh, la = team_prev(prev["sc"], sc)
+    out["team_prev"] = p_home_win(lh, la)
+    out["y"] = (sc.hs > sc.as_).astype(int).values
+    out["season"] = s
+    return out
+
+
+def side_mean(r, val, w):
+    """Weighted mean of val per (game, home) -> DataFrame with columns 0 (away) and 1 (home)."""
+    d = (pd.DataFrame(dict(game=r.game.values, home=r.home.values, w=w, wv=w * val))
+         .groupby(["game", "home"])[["w", "wv"]].sum())
+    return (d.wv / d.w).unstack("home")
+
+
+def starters(S):
+    """Goalie with the most ice time in each game: {1: home starter, 0: away starter}, indexed by game."""
+    st = read_stints(S)
+    out = {}
+    for col, side in (("HG", 1), ("AG", 0)):
+        e = st[["game", col, "dur"]].explode(col).dropna(subset=[col]).astype({col: np.int64})
+        t = e.groupby(["game", col]).dur.sum().reset_index()
+        out[side] = t.sort_values("dur").groupby("game")[col].last()
+    return out
+
+
+def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP):
+    """v2: home-win probabilities of season S under v1, v1+pp, v1+fg and v2 (all models fitted on seasons < S).
+
+    s : shot table with goalies (finishing.shots_with_goalies). Oracle lineups (actual units and starters).
+    """
+    t0 = time.time()
+    train, prev = list(range(2021, S)), league_stats(S - 1)
+    r = load_ev2([S], "xg")
+    sc = season_scores(S).loc[np.unique(r.game.values)]
+
+    # 5v5 (log link, as v1)
+    eff5 = fit_ll(train)
+    fx5 = forecast_effects(eff5, S, L0, L1)
+    base = np.where(r.home.values == 1, prev["mu"][1], prev["mu"][0])
+    R5 = side_mean(r, base * np.exp(player_part(r, fx5)), r.dur.values.astype(float)).reindex(sc.index)
+
+    # PP / PK: actual units of the game, league-average PP time from S-1
+    rp_prev, n_prev = load_pp([S - 1]), load_ev2([S - 1], "xg").game.nunique()
+    base_pp = 3600 * rp_prev.y.sum() / rp_prev.dur.sum()
+    T_PP = rp_prev.dur.sum() / 60 / (2 * n_prev)
+    pp = fit_pp(train, eff5, *L_PP)
+    k_o, k_d = pp["k_o"], pp["k_d"]
+    tot_o = (k_o * fx5.off).add(forecast_vals(pp["ko"], pp["dev_o"], S, *L_PP), fill_value=0)
+    tot_d = (k_d * fx5.dfn).add(forecast_vals(pp["kd"], pp["dev_d"], S, *L_PP), fill_value=0)
+    rp = load_pp([S])
+    RP = side_mean(rp, base_pp * np.exp(player_part(rp, pd.DataFrame(dict(off=tot_o, dfn=tot_d)).fillna(0))),
+                   rp.dur.values.astype(float)).reindex(sc.index).fillna(base_pp)
+
+    # finishing (attackers' e^phi weighted by game TOI x previous-season shot rate) and starting goalies
+    ks, phv, kg, gav = fit_fin_years(s, train, *L_FIN)
+    phi_fx, gam_fx = forecast_vals(ks, phv, S, *L_FIN), forecast_vals(kg, gav, S, *L_FIN)
+    rprev = load_ev2([S - 1], "xg")
+    toi_prev = (pd.DataFrame(dict(player=rprev.off, t=rprev.dur)).explode("player")
+                .astype({"player": np.int64}).groupby("player").t.sum())
+    shots_prev = s[(s.season == S - 1) & (s.strength == "5v5")].shooter.value_counts()
+    srate, mrate = (shots_prev / toi_prev).dropna(), shots_prev.sum() / toi_prev.sum()
+    lens = r.off.map(len).values
+    rows = np.repeat(np.arange(len(r)), lens)
+    pl = np.concatenate(r.off.values)
+    w = r.dur.values[rows] * srate.reindex(pl).fillna(mrate).values
+    rr = r.iloc[rows]
+    FIN = side_mean(rr, np.exp(phi_fx.reindex(pl).fillna(0).values), w).reindex(sc.index).fillna(1.0)
+    stt = starters(S)
+    gk = {h: np.exp(-stt[h].reindex(sc.index).map(gam_fx).fillna(0).values) for h in (0, 1)}
+
+    # expected goals per variant; other[0] = home, other[1] = away
+    T5 = prev["T5"]
+    xpp_lg = base_pp * T_PP / 60
+    other1 = prev["goals"] - prev["x5"]
+    other2 = prev["goals"] - prev["x5"] - xpp_lg
+    x5 = {h: R5[h].values * T5 / 60 for h in (0, 1)}
+    xp = {h: RP[h].values * T_PP / 60 for h in (0, 1)}
+    fin = {h: FIN[h].values for h in (0, 1)}
+    opp = {1: 0, 0: 1}
+    lam = {
+        "v1": {h: x5[h] + other1[1 - h] for h in (0, 1)},
+        "v1+pp": {h: x5[h] + xp[h] + other2[1 - h] for h in (0, 1)},
+        "v1+fg": {h: (x5[h] + xpp_lg) * fin[h] * gk[opp[h]] + other2[1 - h] for h in (0, 1)},
+        "v2": {h: (x5[h] + xp[h]) * fin[h] * gk[opp[h]] + other2[1 - h] for h in (0, 1)},
+    }
+    out = pd.DataFrame(index=sc.index)
+    for k, l in lam.items():
+        out[k] = p_home_win(l[1], l[0])
+    out["y"], out["season"] = (sc.hs > sc.as_).astype(int).values, S
+    print(f"origin {S}: {len(out)} games, kappa_o={k_o:.2f}, kappa_d={k_d:.2f}, "
+          f"PP {base_pp:.2f} xG/60 x {T_PP:.1f} min, ({time.time() - t0:.0f}s)")
+    return out
+
+
+def summarize(BT, models, ref):
+    """Log-loss, Brier, accuracy and paired log-loss difference vs `ref` (positive = better than ref)."""
+    LL = {m: -(BT.y * np.log(BT[m]) + (1 - BT.y) * np.log(1 - BT[m])) for m in models}
+    return pd.DataFrame({m: dict(logloss=LL[m].mean(), brier=((BT[m] - BT.y) ** 2).mean(),
+                                 acc=((BT[m] > 0.5) == BT.y).mean(),
+                                 gain_vs_ref=(LL[ref] - LL[m]).mean(),
+                                 se=(LL[ref] - LL[m]).std() / np.sqrt(len(BT))) for m in models}).T
+
+
+def calibration(BT, model, bins=10):
+    """Logistic calibration slope / intercept of `model` and observed vs predicted by decile."""
+    z = logit(BT[model].clip(1e-6, 1 - 1e-6))
+    m = sm.Logit(BT.y, sm.add_constant(z)).fit(disp=0)
+    tab = BT.groupby(pd.qcut(BT[model], bins), observed=True).agg(pred=(model, "mean"), obs=("y", "mean"),
+                                                                    n=("y", "size"))
+    return dict(slope=m.params.iloc[1], slope_se=m.bse.iloc[1], intercept=m.params.iloc[0]), tab

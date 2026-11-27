@@ -1,0 +1,11 @@
+{
+  "_note": "Values obtained with the original notebook (Nov. 2026). Tolerances absorb rounding and small data changes (new 2026-27 games, xG refits).",
+  "backtest_v1_loglink_logloss": [0.6770, 0.0003],
+  "backtest_v2_logloss": [0.6727, 0.0003],
+  "backtest_v2_calibration_slope": [0.89, 0.03],
+  "xg_cv_auc_season_model": [0.752, 0.003],
+  "pp_kappa_o": [0.80, 0.015],
+  "pp_kappa_d": [0.54, 0.015],
+  "pp_rate_xg60": [7.45, 0.1],
+  "finishing_sd_phi_regulars": [0.108, 0.005]
+}

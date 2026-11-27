@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hsyn"
+version = "0.1.0"
+description = "NHL player synergy: multiplicative RAPM with chemistry, finishing, special teams and team projections"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy",
+    "pandas",
+    "scipy",
+    "statsmodels",
+    "patsy",
+    "scikit-learn",
+    "pyarrow",
+    "requests",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+markers = ["data: needs the local data directory (HSYN_DATA)", "slow: takes minutes"]
