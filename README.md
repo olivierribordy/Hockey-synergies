@@ -55,6 +55,7 @@ The `notebooks/` folder contains thin drivers:
 | `02_current_projection` | Projected standings of the current season |
 | `03_standings_backtest` | Projections from Nov. 27 against final standings, vs baselines, 2023–2025 |
 | `04_game_backtests` | Game-level backtests v1 / v2 |
+| `05_projection_variants` | Projection variants (OT-rate shrinkage, in-season refit) and external benchmark |
 
 ## Modules (original notebook sections)
 
@@ -88,6 +89,10 @@ What changed:
   - tie rates calibrated on the season played.
 
   In the standings-backtest draft from the chat, "other" goals were added with the home and away indices swapped. That is fixed here: index 0 is home, as in `league_stats`.
+
+## Results
+
+See [`docs/results.md`](docs/results.md) for the validation results, and [`docs/synergy_blog.pdf`](docs/synergy_blog.pdf) for the write-up.
 
 ## Tests
 
