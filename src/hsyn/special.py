@@ -58,9 +58,9 @@ def pdev(Y, mu):
     return 2 * np.sum(t - (Y - mu))
 
 
-def prepare_pp(years, eff5):
-    """Rows and design of the PP model -> dict(r, X, ko, kd, cc, Y, e, ic)."""
-    r = load_pp(years)
+def prepare_pp(years, eff5, upto=None):
+    """Rows and design of the PP model -> dict(r, X, ko, kd, cc, Y, e, ic) (upto: game-ID cutoff)."""
+    r = load_pp(years, upto=upto)
     X, ko, kd, cc = design_pp(r, _e5(eff5))
     return dict(r=r, X=X, ko=ko, kd=kd, cc=cc, Y=r.y.values, e=r.dur.values / 3600, ic=len(ko) + len(kd))
 
@@ -82,13 +82,13 @@ def cv_pp(d, l0s, l1s, K=5):
     return err / e.sum()
 
 
-def fit_pp(years, eff5, l0=L_PP[0], l1=L_PP[1]):
+def fit_pp(years, eff5, l0=L_PP[0], l1=L_PP[1], upto=None):
     """PP/PK model on `years` with eff5 (5v5 effects, key/off/dfn) as prior covariates.
 
     Pass the 5v5 effects of the same origin when backtesting, so that no future season leaks into the prior.
     Returns dict(ko, dev_o, kd, dev_d, k_o, k_d, b, coef, rate, d) with rate the fitted PP xG/60.
     """
-    d = prepare_pp(years, eff5)
+    d = prepare_pp(years, eff5, upto)
     Qo, ic, cc = len(d["ko"]), d["ic"], d["cc"]
     b = fit_ll_gen(d["X"], d["Y"], d["e"], pen_pp(d["ko"], d["kd"], len(cc), l0, l1), ic)
     mu = d["e"] * np.exp(d["X"] @ b)

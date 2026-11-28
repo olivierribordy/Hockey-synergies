@@ -95,3 +95,14 @@ def test_backtest_standings(data, monkeypatch):
     assert np.isfinite(out["metrics"].values).all() and len(out["table"]) == len(out["model"].teams)
     met, paired = project.pool_backtests([out, out])
     assert np.isfinite(paired.values).all()
+
+
+def test_inputs_inseason(data):
+    s = finishing.shots_with_goalies(YRS)
+    sc = meta.season_scores(2023).sort_index()
+    upto = int(sc.index[20])
+    inp = project.inputs_inseason(2023, s, upto, k=2)
+    assert {"eff", "U", "phi", "gam", "dev_o", "dev_d", "k_o", "k_d"} <= set(inp)
+    assert inp["eff"].notna().all().all() and len(inp["eff"]) > 50
+    model = project.TeamModel(2023, inp, sc.loc[:upto], s)
+    assert np.isfinite(model.rating().GD_per_game).all()

@@ -62,15 +62,16 @@ def top_directions(M, players, k=6, names=None, teams=None, n_show=8):
     return pd.DataFrame(rows)
 
 
-def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=L0, l1=L1):
+def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=L0, l1=L1, upto=None):
     """Log-link RAPM + offensive low-rank synergy (Lambda = I) with spectral initialization.
 
     Objective: sum(mu - Y*eta) + 1/2 beta' Pl beta + mu_u/2 ||U||^2,  eta = X beta + f(U).
     mu_rel: if given, mu_u = mu_rel x (k-th activation threshold) of this fit.
     Returns dict(eff = log-scale player-season effects (key, off, dfn), U = player -> k style vectors,
                  lam_over = top-k eigenvalues of M / 3600, i.e. the activation thresholds).
+    upto: game-ID cutoff (games after it are ignored).
     """
-    r = load_ev2(years, "xg")
+    r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
     Q, nC = len(keys), len(cc)
     e, Y, ic = r.dur.values / 3600, r.y.values, 2 * Q

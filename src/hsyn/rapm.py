@@ -101,12 +101,13 @@ def fit_ll_gen(X, Y, e, P, icpt, beta0=None, n_iter=25):
     return beta
 
 
-def fit_ll(years, n_iter=15, l0=L0, l1=L1):
+def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None):
     """Log-link RAPM (penalized quasi-Poisson IRLS, penalty (mu0/3600) * P_add, carryover context).
 
     Effects are on the log scale: rate = mu0 exp(sum o_i - sum d_j + context). Returns DataFrame(key, off, dfn).
+    upto: game-ID cutoff (games after it are ignored).
     """
-    r = load_ev2(years, "xg")
+    r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
     Q, nC = len(keys), len(cc)
     e, Y, ic = r.dur.values / 3600, r.y.values, 2 * Q

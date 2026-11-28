@@ -60,6 +60,12 @@ def standings(date=None):
                          for x in js]).set_index("team")
 
 
+def last_game(S, cutoff, sch=None):
+    """ID of the last regular-season game of season S played on or before `cutoff` ('YYYY-MM-DD')."""
+    sch = schedule(S) if sch is None else sch
+    return int(sch.index[sch.date <= cutoff].max())
+
+
 def playoff_mask(tot, stand, T_idx):
     """Playoff qualification per simulation (rows): top 3 per division + 2 wild cards per conference."""
     made = np.zeros_like(tot, bool)
@@ -112,6 +118,32 @@ def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP):
     return dict(eff=fx5, U=U, k=k,
                 phi=forecast_vals(ks, phv, S, *L_FIN), gam=forecast_vals(kg, gav, S, *L_FIN),
                 dev_o=forecast_vals(pp["ko"], pp["dev_o"], S, *L_PP), dev_d=forecast_vals(pp["kd"], pp["dev_d"], S, *L_PP),
+                k_o=pp["k_o"], k_d=pp["k_d"])
+
+
+def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP):
+    """Inputs refitted on seasons < S PLUS the games of season S with ID <= upto (projections at a cutoff).
+
+    Players with games in S before the cutoff get their (smoothed) season-S effect; the others get the
+    forecast from their last earlier season, as in inputs_origin. s: shot table with goalies.
+    """
+    years = list(range(FS, S + 1))
+    if chemistry:
+        m = fit_ll_fm(years, k=k, mu_rel=kappa, upto=upto)
+        eff5, U = m["eff"], m["U"]
+    else:
+        eff5, U = fit_ll(years, upto=upto), None
+    fx5 = forecast_effects(eff5, S, L0, L1)
+    eff = pd.DataFrame(dict(off=_season_slice(eff5.key, eff5.off, S), dfn=_season_slice(eff5.key, eff5.dfn, S)))
+    eff = eff.combine_first(fx5)
+
+    pp = fit_pp(years, eff5, *L_PP, upto=upto)
+    cur_or_fx = lambda keys, vals, lams: _season_slice(keys, vals, S).combine_first(forecast_vals(keys, vals, S, *lams))
+    s_cut = s[(s.season < S) | ((s.season == S) & (s.game <= upto))]
+    ks, phv, kg, gav = fit_fin_years(s_cut, years, *L_FIN)
+    return dict(eff=eff, U=U, k=k,
+                phi=cur_or_fx(ks, phv, L_FIN), gam=cur_or_fx(kg, gav, L_FIN),
+                dev_o=cur_or_fx(pp["ko"], pp["dev_o"], L_PP), dev_d=cur_or_fx(pp["kd"], pp["dev_d"], L_PP),
                 k_o=pp["k_o"], k_d=pp["k_d"])
 
 
@@ -237,6 +269,14 @@ def ot_rate(st0):
     return st0.otl.sum() / (st0.gp.sum() / 2)
 
 
+def ot_rate_shrunk(st0, S, n0=400):
+    """OT rate shrunk toward the previous season's final rate tau_prev:
+    tau = (n tau_obs + n0 tau_prev) / (n + n0), n = games played so far. n0 ~ tau(1-tau) / var(true season rate)."""
+    prev = standings(f"{S}-05-15")                                   # final standings of season S-1
+    n = st0.gp.sum() / 2
+    return (n * ot_rate(st0) + n0 * ot_rate(prev)) / (n + n0)
+
+
 def simulate(st0, fut, model, NS=10_000, seed=0, tau=None):
     """Final points (NS x teams, in st0 order) from current standings st0 and remaining games fut (home, away)."""
     T_idx = {t: i for i, t in enumerate(st0.index)}
@@ -276,7 +316,7 @@ def projection_table(st0, pts, model):
     return proj.sort_values(["conf", "div", "exp_pts"], ascending=[True, True, False])
 
 
-def project_current(S, inp, s, NS=10_000, n_recent=15, seed=0):
+def project_current(S, inp, s, NS=10_000, n_recent=15, seed=0, tau_n0=None):
     """Projected final standings of the current season S -> (table, simulated points, TeamModel).
     Games not final yet (including live ones) count as remaining."""
     st0, sch = standings(), schedule(S)
@@ -284,8 +324,9 @@ def project_current(S, inp, s, NS=10_000, n_recent=15, seed=0):
     n = season_length(st0, fut)
     print(f"remaining games: {len(fut)},  games per team: {n.unique()}")
     model = TeamModel(S, inp, season_scores(S), s, n_recent)
-    print(f"c = {model.c:.3f},  tau = {ot_rate(st0):.3f}")
-    pts = simulate(st0, fut, model, NS, seed)
+    tau = ot_rate(st0) if tau_n0 is None else ot_rate_shrunk(st0, S, tau_n0)
+    print(f"c = {model.c:.3f},  tau = {tau:.3f}")
+    pts = simulate(st0, fut, model, NS, seed, tau=tau)
     return projection_table(st0, pts, model), pts, model
 
 
@@ -310,10 +351,12 @@ def baselines(st0, n_games, n0_pts=41, n0_gd=25, NS=10_000):
             "gd_reg": baseline_samples(st0, n_games, (m_bar + beta * gdpg * st0.gp / (st0.gp + n0_gd)).values, NS)}
 
 
-def backtest_standings(S, cutoff, inp, s, NS=10_000, n_recent=15, eps=1e-3, seed=0):
+def backtest_standings(S, cutoff, inp, s, NS=10_000, n_recent=15, eps=1e-3, seed=0, tau_n0=None):
     """Project season S from the state at `cutoff` ('YYYY-MM-DD') and score against the final standings.
 
-    inp must come from seasons < S only (inputs_origin). Returns dict(metrics, paired, table, samples, model).
+    inp must not use games after the cutoff (inputs_origin, or inputs_inseason with upto = last game before it).
+    tau_n0: if given, the OT rate is shrunk toward the previous season's (ot_rate_shrunk).
+    Returns dict(metrics, paired, table, samples, model, per, playoff).
     paired: differences baseline - model of squared error and playoff log-loss (> 0: model better), mean +- SE.
     """
     sch = schedule(S)
@@ -323,15 +366,17 @@ def backtest_standings(S, cutoff, inp, s, NS=10_000, n_recent=15, eps=1e-3, seed
     print(f"games per team: {n.unique()},  mean gp at cutoff: {st0.gp.mean():.1f}")
     sc = season_scores(S)
     model = TeamModel(S, inp, sc[sc.index.isin(set(played_ids))], s, n_recent)
-    print(f"c = {model.c:.3f},  tau = {ot_rate(st0):.3f}")
-    cands = {"model": simulate(st0, fut, model, NS, seed), **baselines(st0, n.values, NS=NS)}
+    tau = ot_rate(st0) if tau_n0 is None else ot_rate_shrunk(st0, S, tau_n0)
+    print(f"c = {model.c:.3f},  tau = {tau:.3f}")
+    cands = {"model": simulate(st0, fut, model, NS, seed, tau=tau), **baselines(st0, n.values, NS=NS)}
 
     y_pts = stF.pts.reindex(st0.index).values
     y_po = stF.clinch.reindex(st0.index).isin(["x", "y", "z", "p"]).values.astype(float)
     print(f"playoff teams in final standings: {int(y_po.sum())}")
-    met, per = {}, {}
+    met, per, po = {}, {}, {}
     for k, v in cands.items():
         p = playoff_probs(v, st0).clip(eps, 1 - eps)
+        po[k] = pd.Series(p, index=st0.index)
         se = (v.mean(0) - y_pts) ** 2
         ll = -(y_po * np.log(p) + (1 - y_po) * np.log(1 - p))
         per[k] = (se, ll)
@@ -347,7 +392,7 @@ def backtest_standings(S, cutoff, inp, s, NS=10_000, n_recent=15, eps=1e-3, seed
                                       err=cands["model"].mean(0) - y_pts,
                                       GD_per_game=model.rating().GD_per_game.reindex(st0.index))
     return dict(metrics=pd.DataFrame(met).T, paired=paired, table=table.sort_values("err"), samples=cands,
-                model=model, per=per)
+                model=model, per=per, playoff=pd.DataFrame(po))
 
 
 def pool_backtests(results):

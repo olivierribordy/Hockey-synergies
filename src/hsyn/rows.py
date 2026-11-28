@@ -24,7 +24,7 @@ def _ev_mask(st):
     return (st.nH == 5) & (st.nA == 5) & (st.HG.map(len) == 1) & (st.AG.map(len) == 1) & (st.dur > 0)
 
 
-def load_ev(years, target="xg"):
+def load_ev(years, target="xg", upto=None):
     """Rows for 5v5 stints with both goalies in net (target 'xg', 'p' or 'G' -> columns {target}H / {target}A).
 
     Columns: off, dfn, y, dur, home, zs (attacking team's view, 'F' = on the fly), sc (clipped score diff,
@@ -35,6 +35,8 @@ def load_ev(years, target="xg"):
         st = read_stints(y).assign(season=y)
         S.append(st[_ev_mask(st)])
     st = pd.concat(S, ignore_index=True)
+    if upto is not None:
+        st = st[st.game <= upto].reset_index(drop=True)     # games after the cutoff are dropped
     zs = st.zs.fillna("F")
     common = dict(dur=st.dur, season=st.season, game=st.game)
     rh = pd.DataFrame(dict(off=st.H, dfn=st.A, y=st[f"{target}H"], home=1, zs=zs,
@@ -67,16 +69,19 @@ def pp_carry(st, window=20, min_len=10):
     return st
 
 
-def load_ev2(years, target="xg", window=20):
+def load_ev2(years, target="xg", window=20, upto=None):
     """load_ev rows plus post_pp / post_pk carryover flags (attacking team's view).
 
     Rows are NOT in the same order as load_ev (pp_carry re-sorts the stints).
+    upto: keep only games with ID <= upto (IDs are chronological, so this cuts a season at a date).
     """
     S = []
     for y in years:
         st = pp_carry(read_stints(y).assign(season=y), window)
         S.append(st[_ev_mask(st)])
     st = pd.concat(S, ignore_index=True)
+    if upto is not None:
+        st = st[st.game <= upto].reset_index(drop=True)     # games after the cutoff are dropped
     zs = st.zs.fillna("F")
     common = dict(dur=st.dur, season=st.season, game=st.game)
     rh = pd.DataFrame(dict(off=st.H, dfn=st.A, y=st[f"{target}H"], home=1, zs=zs, sc=st.score.clip(-2, 2),
@@ -88,7 +93,7 @@ def load_ev2(years, target="xg", window=20):
     return r
 
 
-def load_pp(years, target="xg"):
+def load_pp(years, target="xg", upto=None):
     """Rows for man-advantage stints (both goalies in), from the power-play team's view.
 
     off = PP skaters, dfn = short-handed skaters, y = xG of the PP team, stg = '5v4' / '5v3' / '4v3'.
@@ -100,6 +105,8 @@ def load_pp(years, target="xg"):
              & (np.minimum(st.nH, st.nA) >= 3) & (st.dur > 0))
         S.append(st[m])
     st = pd.concat(S, ignore_index=True)
+    if upto is not None:
+        st = st[st.game <= upto].reset_index(drop=True)     # games after the cutoff are dropped
     h = (st.nH > st.nA).values                                # home team on the power play
     zs = st.zs.fillna("F")
     r = pd.DataFrame(dict(
