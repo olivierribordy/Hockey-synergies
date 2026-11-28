@@ -32,8 +32,18 @@ FS = config.FIRST_SEASON
 
 # ----------------------------------------------------------------------------- NHL schedule / standings
 
-def schedule(S):
-    """All regular-season games of season S from the club schedules: index game, columns date, state, home, away."""
+def schedule(S, refresh=False):
+    """All regular-season games of season S from the club schedules: index game, columns date, state, home, away.
+    Kept in memory per season (refresh=True to re-download, e.g. for game states of the current season)."""
+    if refresh or S not in _SCHED:
+        _SCHED[S] = _schedule(S)
+    return _SCHED[S].copy()
+
+
+_SCHED = {}
+
+
+def _schedule(S):
     date = f"{S + 1}-01-15"
     if date >= pd.Timestamp.today().strftime("%Y-%m-%d"):     # current season: that date is in the future
         date = "now"
@@ -54,6 +64,8 @@ def schedule(S):
 def standings(date=None):
     """Standings now (date=None) or at a date 'YYYY-MM-DD': pts, gp, otl, gf, ga, div, conf, clinch."""
     js = requests.get(f"{API}/standings/{date or 'now'}", timeout=20).json()["standings"]
+    if not js:
+        raise RuntimeError(f"no standings for {date or 'now'} (off-season date?)")
     return pd.DataFrame([dict(team=x["teamAbbrev"]["default"], pts=x["points"], gp=x["gamesPlayed"],
                               otl=x["otLosses"], gf=x["goalFor"], ga=x["goalAgainst"],
                               div=x["divisionAbbrev"], conf=x["conferenceAbbrev"], clinch=x.get("clinchIndicator"))
@@ -272,7 +284,7 @@ def ot_rate(st0):
 def ot_rate_shrunk(st0, S, n0=400):
     """OT rate shrunk toward the previous season's final rate tau_prev:
     tau = (n tau_obs + n0 tau_prev) / (n + n0), n = games played so far. n0 ~ tau(1-tau) / var(true season rate)."""
-    prev = standings(f"{S}-05-15")                                   # final standings of season S-1
+    prev = standings(schedule(S - 1).date.max())                     # final standings of season S-1
     n = st0.gp.sum() / 2
     return (n * ot_rate(st0) + n0 * ot_rate(prev)) / (n + n0)
 
@@ -319,7 +331,7 @@ def projection_table(st0, pts, model):
 def project_current(S, inp, s, NS=10_000, n_recent=15, seed=0, tau_n0=None):
     """Projected final standings of the current season S -> (table, simulated points, TeamModel).
     Games not final yet (including live ones) count as remaining."""
-    st0, sch = standings(), schedule(S)
+    st0, sch = standings(), schedule(S, refresh=True)
     fut = sch[~sch.state.isin(["OFF", "FINAL"])]
     n = season_length(st0, fut)
     print(f"remaining games: {len(fut)},  games per team: {n.unique()}")
