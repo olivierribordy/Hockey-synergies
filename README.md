@@ -70,6 +70,7 @@ The `notebooks/` folder contains thin drivers:
 | `fm` | `fit_ll_fm`, `synergy`, `extremes`, `wild_spectra`, `top_directions` | 14, 15, 17 |
 | `finishing` | `fit_finishing`, `attach_effects`, `season_tables`, `fit_fin_years` | 20 |
 | `special` | `fit_pp` (explicit 5v5 prior), `pp_tables`, `cv_pp` | 21 |
+| `penalties` | Penalties drawn / taken: `counts`, `split_half`, `cv`, `fit`, `value_per_penalty`, `season_table` | new |
 | `value` | `contributions`, `leaderboard`, `season_board`, `pace_board`, `unexplained_persistence` | 19, 22, 23 |
 | `evaluate` | `Harness` (rolling origins), `backtest_games` (v1), `backtest_v2`, `summarize`, `calibration` | 12, 13, 16, 24 |
 | `project` | `TeamModel`, `simulate`, `project_current`, `inputs_origin`, `backtest_standings` | step B |

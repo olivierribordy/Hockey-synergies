@@ -106,3 +106,19 @@ def test_inputs_inseason(data):
     assert inp["eff"].notna().all().all() and len(inp["eff"]) > 50
     model = project.TeamModel(2023, inp, sc.loc[:upto], s)
     assert np.isfinite(model.rating().GD_per_game).all()
+
+
+def test_penalties(data):
+    from hsyn import penalties
+    pos = meta.positions(YRS)
+    pen = penalties.load_penalties(YRS)
+    assert set(pen.type) == {"MIN", "MIS"} and (pen[pen.type == "MIS"].weight == 0).all()
+    c = penalties.counts(YRS)
+    assert np.isclose(c.drawn.sum(), pen[pen.type == "MIN"].weight.sum())
+    v = penalties.value_per_penalty(YRS)
+    assert np.isfinite(v)
+    fits = {k: penalties.fit(c, pos, k, 10, 100) for k in ("drawn", "taken")}
+    t = penalties.season_table(fits, v)
+    assert np.isfinite(t.pen).all() and abs(t.drawn_exc.sum()) < 0.2 * t.drawn.sum()
+    sh = penalties.split_half(c, pos, "drawn", min_toi=1.0)
+    assert sh["n"].min() > 10

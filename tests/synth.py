@@ -70,7 +70,17 @@ def make(root, seasons=(2021, 2022, 2023), n_teams=8, n_games=56, seed=0):
             ros = [dict(playerId=int(p), teamId=teams.index(tm) + 1, positionCode=pos, sweaterNumber=n,
                         firstName={"default": "F"}, lastName={"default": str(p)})
                    for tm in (h, a) for pos, key in (("C", "F"), ("D", "D"), ("G", "G")) for n, p in enumerate(rost[tm][key])]
-            j = dict(homeTeam=dict(abbrev=h, id=teams.index(h) + 1, score=int(st.GH.sum())),
+            on_h = sorted({x for r_ in rows for x in r_["H"]}); on_a = sorted({x for r_ in rows for x in r_["A"]})
+            plays = []
+            for _ in range(rng.poisson(7)):
+                side = rng.random() < .5
+                tk = int(rng.choice(on_h if side else on_a)); dr = int(rng.choice(on_a if side else on_h))
+                if rng.random() < .5 + 2 * talent[dr][0]:                 # drawing propensity tied to offence
+                    plays.append(dict(typeDescKey="penalty", details=dict(typeCode="MIN", descKey="tripping",
+                                      duration=2, committedByPlayerId=tk, drawnByPlayerId=dr)))
+            plays.append(dict(typeDescKey="penalty", details=dict(typeCode="MIS", descKey="misconduct", duration=10,
+                              committedByPlayerId=int(on_h[0]))))
+            j = dict(plays=plays, homeTeam=dict(abbrev=h, id=teams.index(h) + 1, score=int(st.GH.sum())),
                      awayTeam=dict(abbrev=a, id=teams.index(a) + 1, score=int(st.GA.sum())), rosterSpots=ros,
                      gameState="OFF")
             (root / "raw" / f"{g}_pbp.json.gz").write_bytes(gzip.compress(json.dumps(j).encode()))
