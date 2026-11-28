@@ -17,6 +17,7 @@ from .rapm import fit_ll_gen
 from .rows import diff_matrix, read_stints
 
 FS = config.FIRST_SEASON
+L_PEN = {"drawn": (3.0, 100.0), "taken": (1.0, 300.0)}    # (lam0, lam1) chosen by CV (2021-2026)
 PP_TYPES = {"MIN", "MAJ"}            # penalties that can create a power play (misconducts / penalty shots excluded)
 
 
@@ -156,3 +157,11 @@ def season_table(fits, v, names=None):
     if names is not None:
         out["name"] = out.player.map(names)
     return out
+
+
+def fit_all(years, pos, names=None, lams=L_PEN):
+    """Counts, value per penalty, both fits and the season table -> dict(c, v, fits, table)."""
+    c = counts(years)
+    v = value_per_penalty(years)
+    fits = {k: fit(c, pos, k, *lams[k]) for k in ("drawn", "taken")}
+    return dict(c=c, v=v, fits=fits, table=season_table(fits, v, names))

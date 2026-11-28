@@ -88,8 +88,9 @@ def season_5v5(y, mfit, k=4):
     return b
 
 
-def season_board(y, mfit, ppo, pkd, fin, names=None):
-    """All components for season y in goals above average: 5v5 (iso / ctx), PP, PK, finishing, and totals."""
+def season_board(y, mfit, ppo, pkd, fin, names=None, pen=None):
+    """All components for season y in goals above average: 5v5 (iso / ctx), PP, PK, finishing, penalties
+    (if pen, the penalties.season_table, is given) and totals."""
     b = season_5v5(y, mfit)
     q = ppo[ppo.season == y].set_index("player")
     k = pkd[pkd.season == y].set_index("player")
@@ -97,23 +98,25 @@ def season_board(y, mfit, ppo, pkd, fin, names=None):
     b["pp"] = (q.xg60 * q.toi / 60).reindex(b.index).fillna(0)
     b["pk"] = (k.xg60 * k.toi / 60).reindex(b.index).fillna(0)
     b["fin"] = f.dG.reindex(b.index).fillna(0)
+    b["pen"] = 0.0 if pen is None else pen[pen.season == y].set_index("player").pen.reindex(b.index).fillna(0)
     for base in ("iso5", "ctx5"):
         b[base + "+st"] = b[base] + b.pp + b.pk
         b[base + "+st+fin"] = b[base + "+st"] + b.fin
+        b[base + "+all"] = b[base + "+st+fin"] + b.pen
     if names is not None:
         b["name"] = b.index.map(names)
     return b
 
 
-def pace_board(y, mfit, ppo, pkd, fin, pos, names=None):
+def pace_board(y, mfit, ppo, pkd, fin, pos, names=None, pen=None):
     """season_board on a Net-Rating-like basis: cumulative over games played, centred by position (F / D)."""
-    b = season_board(y, mfit, ppo, pkd, fin, names)
+    b = season_board(y, mfit, ppo, pkd, fin, names, pen)
     r = load_ev2([y], "xg")
     gp = (pd.DataFrame(dict(player=r.off, game=r.game)).explode("player")
           .drop_duplicates().groupby("player").size())
     b["gp"], b["pos"] = gp.reindex(b.index).fillna(0), b.index.map(pos)
     b = b[b.gp > 0].copy()
-    for c in ("iso5+st+fin", "ctx5+st+fin"):
+    for c in ("iso5+st+fin", "ctx5+st+fin", "iso5+all", "ctx5+all"):
         avg = b[c].groupby(b.pos).sum() / b.gp.groupby(b.pos).sum()
         b[c + "_nr"] = b[c] - b.pos.map(avg) * b.gp
     return b
