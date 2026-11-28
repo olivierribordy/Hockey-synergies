@@ -44,20 +44,23 @@ def load_penalties(years, games=None):
     return pd.DataFrame(rows)
 
 
-def player_games(years):
-    """Time on ice (all strengths, hours) of every player in every kept game -> DataFrame(player, game, season, toi)."""
+def player_games(years, upto=None):
+    """Time on ice (all strengths, hours) of every player in every kept game -> DataFrame(player, game, season, toi).
+    upto: keep only games with ID <= upto."""
     out = []
     for y in years:
         st = read_stints(y)
+        if upto is not None:
+            st = st[st.game <= upto]
         e = pd.concat([st[["game", c, "dur"]].rename(columns={c: "player"}) for c in ("H", "A")]).explode("player")
         e = e.dropna(subset=["player"]).astype({"player": np.int64})
         out.append(e.groupby(["player", "game"]).dur.sum().div(3600).rename("toi").reset_index().assign(season=y))
     return pd.concat(out, ignore_index=True)
 
 
-def counts(years, pen=None, pg=None):
+def counts(years, pen=None, pg=None, upto=None):
     """Rows (player, game) with toi and weighted counts drawn / taken (only games kept by the pipeline)."""
-    pg = player_games(years) if pg is None else pg
+    pg = player_games(years, upto) if pg is None else pg
     pen = load_penalties(years, pg.game.unique()) if pen is None else pen
     pen = pen[pen.weight > 0]
     for k in ("drawn", "taken"):
@@ -165,3 +168,25 @@ def fit_all(years, pos, names=None, lams=L_PEN):
     v = value_per_penalty(years)
     fits = {k: fit(c, pos, k, *lams[k]) for k in ("drawn", "taken")}
     return dict(c=c, v=v, fits=fits, table=season_table(fits, v, names))
+
+
+def rate_inputs(fits, S, mode, lams=L_PEN):
+    """Per kind: (delta by player for season S, context constants) for team projections.
+
+    mode 'current': season-S effects of a fit that includes S (players without S data: forecast).
+    mode 'forecast': effects forecast to S from a fit on seasons < S.
+    Context constants: icpt + season term (S's own if fitted, else the last fitted season), isD.
+    """
+    from .rapm import forecast_vals
+    out = {}
+    for kind, f in fits.items():
+        keys, d = f["keys"], f["eff"].delta.values
+        fx = forecast_vals(keys, d, S, *lams[kind])
+        if mode == "current":
+            m = keys % 10 == S - FS
+            fx = pd.Series(d[m], index=keys[m] // 10).combine_first(fx)
+        co = f["coef"]
+        seas = [k for k in co if k.startswith("season_")]
+        st = co.get(f"season_{S}", co[max(seas)] if seas else 0.0)
+        out[kind] = dict(delta=fx, c0=co["icpt"] + st, cD=co["isD"])
+    return out

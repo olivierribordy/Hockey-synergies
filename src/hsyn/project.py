@@ -17,13 +17,13 @@ import pandas as pd
 import requests
 from scipy.stats import skellam
 
-from . import config
+from . import config, penalties
 from .evaluate import league_stats, starters
 from .finishing import L_FIN, fit_fin_years
 from .fm import fit_ll_fm, synergy
 from .meta import season_scores
 from .rapm import L0, L1, fit_ll, forecast_effects, forecast_vals, player_part
-from .rows import load_ev2, load_pp
+from .rows import load_ev2, load_pp, read_stints
 from .special import L_PP, fit_pp
 
 API = "https://api-web.nhle.com/v1"
@@ -101,10 +101,11 @@ def _season_slice(keys, vals, S):
     return pd.Series(vals[m], index=keys[m] // 10)
 
 
-def inputs_final(S, mfit, ppfit, finfit):
+def inputs_final(S, mfit, ppfit, finfit, penfit=None, pos=None):
     """Inputs from the final model fitted on all seasons (current-season projections).
 
-    mfit: fm.fit_ll_fm output; ppfit: special.fit_pp output; finfit: finishing.fit_finishing output.
+    mfit: fm.fit_ll_fm output; ppfit: special.fit_pp output; finfit: finishing.fit_finishing output;
+    penfit: penalties.fit_all output and pos: positions (both optional: team PP time from penalty rates).
     """
     e = mfit["eff"]
     return dict(eff=pd.DataFrame(dict(off=_season_slice(e.key, e.off, S), dfn=_season_slice(e.key, e.dfn, S))),
@@ -112,12 +113,14 @@ def inputs_final(S, mfit, ppfit, finfit):
                 phi=_season_slice(finfit["phi"].key, finfit["phi"].phi, S),
                 gam=_season_slice(finfit["gam"].key, finfit["gam"].gam, S),
                 dev_o=_season_slice(ppfit["ko"], ppfit["dev_o"], S), dev_d=_season_slice(ppfit["kd"], ppfit["dev_d"], S),
-                k_o=ppfit["k_o"], k_d=ppfit["k_d"])
+                k_o=ppfit["k_o"], k_d=ppfit["k_d"],
+                pen=None if penfit is None else penalties.rate_inputs(penfit["fits"], S, "current"), pos=pos)
 
 
-def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP):
+def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None):
     """Inputs fitted on seasons < S only and forecast to S (backtests): 5v5 (log link, + chemistry),
-    PP/PK with that origin's 5v5 prior, finishing / goalies. s: shot table with goalies."""
+    PP/PK with that origin's 5v5 prior, finishing / goalies, and (if pos is given) penalty rates.
+    s: shot table with goalies."""
     train = list(range(FS, S))
     if chemistry:
         m = fit_ll_fm(train, k=k, mu_rel=kappa)
@@ -130,10 +133,10 @@ def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP):
     return dict(eff=fx5, U=U, k=k,
                 phi=forecast_vals(ks, phv, S, *L_FIN), gam=forecast_vals(kg, gav, S, *L_FIN),
                 dev_o=forecast_vals(pp["ko"], pp["dev_o"], S, *L_PP), dev_d=forecast_vals(pp["kd"], pp["dev_d"], S, *L_PP),
-                k_o=pp["k_o"], k_d=pp["k_d"])
+                k_o=pp["k_o"], k_d=pp["k_d"], pen=_pen_inputs(train, S, pos, "forecast"), pos=pos)
 
 
-def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP):
+def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None):
     """Inputs refitted on seasons < S PLUS the games of season S with ID <= upto (projections at a cutoff).
 
     Players with games in S before the cutoff get their (smoothed) season-S effect; the others get the
@@ -156,7 +159,16 @@ def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_P
     return dict(eff=eff, U=U, k=k,
                 phi=cur_or_fx(ks, phv, L_FIN), gam=cur_or_fx(kg, gav, L_FIN),
                 dev_o=cur_or_fx(pp["ko"], pp["dev_o"], L_PP), dev_d=cur_or_fx(pp["kd"], pp["dev_d"], L_PP),
-                k_o=pp["k_o"], k_d=pp["k_d"])
+                k_o=pp["k_o"], k_d=pp["k_d"], pen=_pen_inputs(years, S, pos, "current", upto), pos=pos)
+
+
+def _pen_inputs(years, S, pos, mode, upto=None):
+    """Penalty-rate inputs fitted on `years` (None if pos is None)."""
+    if pos is None:
+        return None
+    c = penalties.counts(years, upto=upto)
+    fits = {k: penalties.fit(c, pos, k, *penalties.L_PEN[k]) for k in ("drawn", "taken")}
+    return penalties.rate_inputs(fits, S, mode)
 
 
 # ----------------------------------------------------------------------------- team model
@@ -176,6 +188,7 @@ class TeamModel:
         rp = load_pp([S])
         self.r, self.rp = r[r.game.isin(g)].reset_index(drop=True), rp[rp.game.isin(g)].reset_index(drop=True)
         self._strengths(s)
+        self._penalties()
         self._constants()
 
     def _is_recent(self, ta, ga):
@@ -234,6 +247,35 @@ class TeamModel:
         G = gs.assign(f=np.exp(-gs.g.map(inp["gam"]).fillna(0))).groupby("team").f.mean()
         self.G = G / G.mean()
 
+    def _penalties(self):
+        """Expected weighted penalties drawn / taken per game by each team (recent deployment, pre-game TOI)."""
+        self.PD = self.PT = None
+        pen, pos = self.inp.get("pen"), self.inp.get("pos")
+        if pen is None or pos is None:
+            return
+        st = read_stints(self.S)
+        st = st[st.game.isin(set(self.played.index))]
+        e = pd.concat([st[["game", c_, "dur"]].rename(columns={c_: "player"}).assign(home=h)
+                       for c_, h in (("H", 1), ("A", 0))]).explode("player").dropna(subset=["player"])
+        e = e.astype({"player": np.int64}).groupby(["game", "player", "home"]).dur.sum().div(3600).reset_index()
+        e["team"] = np.where(e.home == 1, e.game.map(self.played.home), e.game.map(self.played.away))
+        e = e[[g in self.recent.get(t, ()) for t, g in zip(e.team, e.game)]]
+        p_ = e.player.map(pos)
+        e = e[p_.isin(["F", "D"]).values]
+        isD = (e.player.map(pos) == "D").values
+        ng = e.groupby("team").game.nunique()
+        for kind, attr in (("drawn", "PD"), ("taken", "PT")):
+            r = pen[kind]
+            lam = np.exp(r["c0"] + r["cD"] * isD + r["delta"].reindex(e.player.values).fillna(0).values)
+            setattr(self, attr, pd.Series(e.dur.values * lam).groupby(e.team.values).sum() / ng)
+
+    def T_PP_of(self, h, a):
+        """PP minutes of h against a: m * (drawn by h + taken by a) / 2, rescaled to the league mean."""
+        if self.PD is None:
+            return self.T_PP
+        n = 0.5 * (self.PD.get(h, self.PD.mean()) + self.PT.get(a, self.PT.mean()))
+        return self.T_PP * n / (0.5 * (self.PD.mean() + self.PT.mean()))
+
     def _constants(self):
         """League constants from the played games, and the level calibration c."""
         self.ls = ls = league_stats(self.S, self.played.index)
@@ -249,10 +291,10 @@ class TeamModel:
         """5v5 + PP expected goals (home, away) before calibration and without 'other' goals."""
         ls = self.ls
         xh = (ls["mu"][1] * np.exp(self.O5.get(h, 0) - self.D5.get(a, 0)) * ls["T5"] / 60
-              + self.base_pp * np.exp(self.OP.get(h, 0) - self.DP.get(a, 0)) * self.T_PP / 60) \
+              + self.base_pp * np.exp(self.OP.get(h, 0) - self.DP.get(a, 0)) * self.T_PP_of(h, a) / 60) \
             * self.F.get(h, 1) * self.G.get(a, 1)
         xa = (ls["mu"][0] * np.exp(self.O5.get(a, 0) - self.D5.get(h, 0)) * ls["T5"] / 60
-              + self.base_pp * np.exp(self.OP.get(a, 0) - self.DP.get(h, 0)) * self.T_PP / 60) \
+              + self.base_pp * np.exp(self.OP.get(a, 0) - self.DP.get(h, 0)) * self.T_PP_of(a, h) / 60) \
             * self.F.get(a, 1) * self.G.get(h, 1)
         return xh, xa
 
@@ -270,6 +312,8 @@ class TeamModel:
             h1, a1 = self.lam(t, avg)
             h2, a2 = self.lam(avg, t)
             rows[t] = dict(O5=self.O5.get(t, 0), D5=self.D5.get(t, 0), OPP=self.OP.get(t, 0), DPK=self.DP.get(t, 0),
+                           PEN_D=np.nan if self.PD is None else self.PD.get(t) / self.PD.mean(),
+                           PEN_T=np.nan if self.PT is None else self.PT.get(t) / self.PT.mean(),
                            F=self.F.get(t, 1), G=self.G.get(t, 1), GD_per_game=0.5 * ((h1 - a1) + (a2 - h2)))
         return pd.DataFrame(rows).T
 

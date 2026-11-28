@@ -40,9 +40,15 @@ def test_fm_and_projection(data):
     s = finishing.attach_effects(s, ff["phi"], ff["gam"])
     pp = special.fit_pp(YRS, m["eff"])
     assert np.isfinite([pp["k_o"], pp["k_d"]]).all()
-    inp = project.inputs_final(2023, m, pp, ff)
+    from hsyn import penalties
+    pos = meta.positions(YRS)
+    penfit = penalties.fit_all(YRS, pos)
+    inp = project.inputs_final(2023, m, pp, ff, penfit, pos)
     model = project.TeamModel(2023, inp, meta.season_scores(2023), s)
     rt = model.rating()
+    assert np.isclose(rt.PEN_D.mean(), 1) and rt.PEN_D.std() > 0
+    tpp = [model.T_PP_of(h, a) for h in model.teams for a in model.teams if h != a]
+    assert np.isclose(np.mean(tpp), model.T_PP, rtol=0.02)
     assert 0.5 < model.c < 2 and abs(rt.O5.mean()) < 1e-12 and np.isclose(rt.F.mean(), 1)
     st0 = pd.DataFrame(dict(pts=0, gp=0, otl=0, div="A", conf="E"), index=model.teams)
     fut = meta.season_scores(2023)[["home", "away"]]
@@ -102,7 +108,8 @@ def test_inputs_inseason(data):
     s = finishing.shots_with_goalies(YRS)
     sc = meta.season_scores(2023).sort_index()
     upto = int(sc.index[20])
-    inp = project.inputs_inseason(2023, s, upto, k=2)
+    inp = project.inputs_inseason(2023, s, upto, k=2, pos=meta.positions(YRS))
+    assert inp["pen"] is not None
     assert {"eff", "U", "phi", "gam", "dev_o", "dev_d", "k_o", "k_d"} <= set(inp)
     assert inp["eff"].notna().all().all() and len(inp["eff"]) > 50
     model = project.TeamModel(2023, inp, sc.loc[:upto], s)
