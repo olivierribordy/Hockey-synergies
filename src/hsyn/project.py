@@ -34,8 +34,13 @@ FS = config.FIRST_SEASON
 
 def schedule(S):
     """All regular-season games of season S from the club schedules: index game, columns date, state, home, away."""
+    date = f"{S + 1}-01-15"
+    if date >= pd.Timestamp.today().strftime("%Y-%m-%d"):     # current season: that date is in the future
+        date = "now"
     teams = [x["teamAbbrev"]["default"] for x in
-             requests.get(f"{API}/standings/{S + 1}-01-15", timeout=20).json()["standings"]]
+             requests.get(f"{API}/standings/{date}", timeout=20).json()["standings"]]
+    if not teams:
+        raise RuntimeError(f"no teams in standings/{date}")
     sess, out = requests.Session(), {}
     for t in teams:
         for gm in sess.get(f"{API}/club-schedule-season/{t}/{S}{S + 1}", timeout=20).json().get("games", []):
