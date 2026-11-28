@@ -225,35 +225,43 @@ def starters(S):
     return out
 
 
-def expected_pp_minutes(S, pos, m, L_PEN=None):
-    """Per game (index) and side (0 away, 1 home): expected PP minutes from the players' penalty rates.
+def expected_pp_minutes(S, pos, m, L_PEN=None, T_league=None):
+    """Per game (index) and side (0 away, 1 home): expected PP minutes from the dressed players' penalty rates.
 
-    Rates are fitted on seasons < S and forecast to S; t_i = the player's TOI in the game (oracle lineups).
-    n_A = (expected drawn by A + expected taken by B) / 2 weighted penalties, T_PP_A = m * n_A.
+    Rates are fitted on seasons < S and forecast to S. Exposure t_i is PRE-GAME: the player's mean TOI per game in
+    season S-1 (position mean for newcomers), never the TOI of the game itself (which depends on the game's
+    penalties and score). n_A = (expected drawn by A + expected taken by B) / 2 weighted penalties, T_PP_A = m n_A;
+    if T_league is given, T_PP is rescaled so that its mean equals T_league.
     """
     from . import penalties
     L_PEN = penalties.L_PEN if L_PEN is None else L_PEN
     train = list(range(2021, S))
     c = penalties.counts(train)
-    pg = penalties.player_games([S])
-    pg = pg[pg.player.map(pos).isin(["F", "D"])]
-    sides = []
-    for y in (S,):
-        st = read_stints(y)
-        side = pd.concat([st[["game", c_]].rename(columns={c_: "player"}).assign(home=h)
+    prev = penalties.player_games([S - 1])
+    prev = prev[prev.player.map(pos).isin(["F", "D"])]
+    t_prev = prev.groupby("player").toi.mean()
+    t_pos = prev.assign(p=prev.player.map(pos)).groupby("p").toi.mean()
+
+    st = read_stints(S)
+    dressed = (pd.concat([st[["game", c_]].rename(columns={c_: "player"}).assign(home=h)
                           for c_, h in (("H", 1), ("A", 0))]).explode("player").dropna()
-        sides.append(side.astype({"player": np.int64}).drop_duplicates(["game", "player"]))
-    pg = pg.merge(pd.concat(sides), on=["game", "player"], how="left")
+               .astype({"player": np.int64}).drop_duplicates(["game", "player"]))
+    dressed = dressed[dressed.player.map(pos).isin(["F", "D"])]
+    p_ = dressed.player.map(pos)
+    dressed["t"] = dressed.player.map(t_prev).fillna(p_.map(t_pos)).values
     exp = {}
     for kind in ("drawn", "taken"):
         f = penalties.fit(c, pos, kind, *L_PEN[kind])
         co = f["coef"]
         last = max([k for k in co if k.startswith("season_")], default=None)
-        base = co["icpt"] + (co[last] if last else 0.0) + co["isD"] * (pg.player.map(pos) == "D").values
-        dl = forecast_vals(f["keys"], f["eff"].delta.values, S, *L_PEN[kind]).reindex(pg.player.values).fillna(0).values
-        exp[kind] = (pg.assign(x=pg.toi.values * np.exp(base + dl)).groupby(["game", "home"]).x.sum().unstack("home"))
+        base = co["icpt"] + (co[last] if last else 0.0) + co["isD"] * (p_ == "D").values
+        dl = forecast_vals(f["keys"], f["eff"].delta.values, S, *L_PEN[kind]).reindex(dressed.player.values).fillna(0).values
+        exp[kind] = dressed.assign(x=dressed.t.values * np.exp(base + dl)).groupby(["game", "home"]).x.sum().unstack("home")
     n = {h: 0.5 * (exp["drawn"][h] + exp["taken"][1 - h]) for h in (0, 1)}
-    return pd.DataFrame({h: m * n[h] for h in (0, 1)})
+    out = pd.DataFrame({h: m * n[h] for h in (0, 1)})
+    if T_league is not None:
+        out *= T_league / np.nanmean(out.values)
+    return out
 
 
 def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None):
@@ -321,7 +329,7 @@ def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None):
     if pos is not None:
         from . import penalties
         m = rp_prev.dur.sum() / 60 / penalties.load_penalties([S - 1], rp_prev.game.unique()).weight.sum()
-        TPP = expected_pp_minutes(S, pos, m).reindex(sc.index)
+        TPP = expected_pp_minutes(S, pos, m, T_league=T_PP).reindex(sc.index)
         TPP = TPP.fillna({0: T_PP, 1: T_PP})
         xpe = {h: RP[h].values * TPP[h].values / 60 for h in (0, 1)}
         lam["v2+pen"] = {h: (x5[h] + xpe[h]) * fin[h] * gk[opp[h]] + other2[1 - h] for h in (0, 1)}
