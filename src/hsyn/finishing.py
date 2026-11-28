@@ -48,10 +48,10 @@ def design_fin(s):
     return (Xs + Xg).tocsr(), ks, kg
 
 
-def pen_fin(ks, kg, l0, l1):
-    """Block-diagonal penalty lam0 I + lam1 D'D for shooters and for goalies."""
-    blk = lambda k: l0 * sp.identity(len(k)) + l1 * (diff_matrix(k).T @ diff_matrix(k))
-    return sp.block_diag([blk(ks), blk(kg)]).tocsr()
+def pen_fin(ks, kg, l0, l1, l0g=None, l1g=None):
+    """Block-diagonal penalty lam0 I + lam1 D'D for shooters and (l0g, l1g; default: same) for goalies."""
+    blk = lambda k, a, b: a * sp.identity(len(k)) + b * (diff_matrix(k).T @ diff_matrix(k))
+    return sp.block_diag([blk(ks, l0, l1), blk(kg, l0 if l0g is None else l0g, l1 if l1g is None else l1g)]).tocsr()
 
 
 def fit_fin(X, y, off, P, beta0=None, n_iter=25):
@@ -87,10 +87,30 @@ def cv_fin(s, l0s, l1s, K=5):
     return err / len(s)
 
 
-def fit_finishing(s, l0=L_FIN[0], l1=L_FIN[1]):
-    """Fit on all shots of s -> dict(phi = DataFrame(key, phi), gam = DataFrame(key, gam), X, ks, kg, P)."""
+def cv_goalies(s, l0gs, l1gs, l0=L_FIN[0], l1=L_FIN[1], K=5):
+    """Held-out log-loss per shot over a goalie (lam0, lam1) grid, shooter penalty fixed at (l0, l1)."""
     X, ks, kg = design_fin(s)
-    P = pen_fin(ks, kg, l0, l1)
+    y, off = s.goal.values.astype(float), offset(s)
+    games = s.game.unique()
+    fold = s.game.map(pd.Series(np.random.default_rng(1).permutation(len(games)) % K, index=games)).values
+    err = pd.DataFrame(0.0, index=l0gs, columns=l1gs)
+    for k in range(K):
+        tr, te = fold != k, fold == k
+        b = None
+        for a in l0gs:
+            for c in l1gs:
+                b = fit_fin(X[tr], y[tr], off[tr], pen_fin(ks, kg, l0, l1, a, c), beta0=b)
+                pr = np.clip(expit(off[te] + X[te] @ b), 1e-9, 1 - 1e-9)
+                err.loc[a, c] -= np.sum(y[te] * np.log(pr) + (1 - y[te]) * np.log(1 - pr))
+        print(f"fold {k} done")
+    return err / len(s)
+
+
+def fit_finishing(s, l0=L_FIN[0], l1=L_FIN[1], l0g=None, l1g=None):
+    """Fit on all shots of s -> dict(phi = DataFrame(key, phi), gam = DataFrame(key, gam), X, ks, kg, P).
+    (l0g, l1g): separate goalie penalty (default: same as shooters)."""
+    X, ks, kg = design_fin(s)
+    P = pen_fin(ks, kg, l0, l1, l0g, l1g)
     b = fit_fin(X, s.goal.values.astype(float), offset(s), P)
     Qs = len(ks)
     return dict(phi=pd.DataFrame(dict(key=ks, phi=b[:Qs])), gam=pd.DataFrame(dict(key=kg, gam=b[Qs:])),
