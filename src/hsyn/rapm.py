@@ -101,19 +101,63 @@ def fit_ll_gen(X, Y, e, P, icpt, beta0=None, n_iter=25):
     return beta
 
 
-def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None):
+AGE_CENTER = 28.0
+
+
+def prior_design(keys, info, center=AGE_CENTER):
+    """Age drift and rookie terms of the prior for player-season keys.
+
+    Returns (A, r): A (rows of diff_matrix x 2) = sqrt(g) [1, age_mid - center] (expected change over g seasons,
+    divided by sqrt(g) like D), r (len(keys)) = 1 for a player's NHL debut season.
+    info: meta.player_info (birth, debut); players without a birth date get age = center.
+    """
+    pl, se = keys // 10, 2021 + keys % 10
+    birth = info.birth.reindex(pl).values
+    age = (pd.to_datetime([f"{x + 1}-01-01" for x in se]) - pd.DatetimeIndex(birth)).days.values / 365.25
+    age = np.where(np.isnan(age), center, age)
+    i = np.where(pl[1:] == pl[:-1])[0]
+    g = (se[i + 1] - se[i]).astype(float)
+    mid = 0.5 * (age[i] + age[i + 1])
+    A = np.sqrt(g)[:, None] * np.c_[np.ones(len(i)), mid - center]
+    debut = info.debut.reindex(pl).values
+    r = (se == debut).astype(float)
+    return A, r
+
+
+def penalty_prior(Q, nC, D, A, r, lam0, lam1):
+    """Penalty for [beta_off, beta_dfn, context, (theta, m)_off, (theta, m)_dfn]:
+    per block lam0 ||beta - m r||^2 + lam1 ||D beta - A theta||^2, context unpenalized."""
+    Bbb = (lam0 * sp.identity(Q) + lam1 * (D.T @ D)).tocsr()
+    Bbx = sp.hstack([-lam1 * sp.csr_matrix(D.T @ A), -lam0 * sp.csr_matrix(r[:, None])]).tocsr()
+    Bxx = sp.block_diag([lam1 * sp.csr_matrix(A.T @ A), sp.csr_matrix([[lam0 * r @ r]])]).tocsr()
+    Zc = sp.csr_matrix((nC, nC))
+    return sp.bmat([[Bbb, None, None, Bbx, None],
+                    [None, Bbb, None, None, Bbx],
+                    [None, None, Zc, None, None],
+                    [Bbx.T, None, None, Bxx, None],
+                    [None, Bbx.T, None, None, Bxx]]).tocsr()
+
+
+def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None):
     """Log-link RAPM (penalized quasi-Poisson IRLS, penalty (mu0/3600) * P_add, carryover context).
 
     Effects are on the log scale: rate = mu0 exp(sum o_i - sum d_j + context). Returns DataFrame(key, off, dfn).
     upto: game-ID cutoff (games after it are ignored).
+    info: meta.player_info -> prior with age drift and rookie mean (prior_design); the result then has attrs
+    "prior" = dict(theta_off, m_off, theta_dfn, m_dfn).
     """
     r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
     Q, nC = len(keys), len(cc)
     e, Y, ic = r.dur.values / 3600, r.y.values, 2 * Q
+    if info is not None:
+        A, rk = prior_design(keys, info)
+        X = sp.hstack([X, sp.csr_matrix((X.shape[0], 2 * (A.shape[1] + 1)))]).tocsr()
     beta = np.zeros(X.shape[1])
     beta[ic] = np.log(Y.sum() / e.sum())
-    Pl = (np.exp(beta[ic]) / 3600) * penalty(Q, nC, diff_matrix(keys), l0, l1)
+    mu0 = np.exp(beta[ic]) / 3600
+    Pl = mu0 * (penalty(Q, nC, diff_matrix(keys), l0, l1) if info is None
+                else penalty_prior(Q, nC, diff_matrix(keys), A, rk, l0, l1))
     for _ in range(n_iter):
         eta = X @ beta
         mu = e * np.exp(eta)
@@ -122,7 +166,30 @@ def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None):
         beta = new
         if done:
             break
-    return pd.DataFrame(dict(key=keys, off=beta[:Q], dfn=beta[Q:2 * Q]))
+    out = pd.DataFrame(dict(key=keys, off=beta[:Q], dfn=beta[Q:2 * Q]))
+    if info is not None:
+        x = beta[2 * Q + nC:]
+        k = A.shape[1]
+        out.attrs["prior"] = dict(theta_off=x[:k], m_off=x[k], theta_dfn=x[k + 1:2 * k + 1], m_dfn=x[2 * k + 1])
+    return out
+
+
+def forecast_effects_prior(eff, season, info, prior, l0=L0, l1=L1, center=AGE_CENTER):
+    """Forecast with drift: rho_g (beta_last + g a(age_mid)), a = theta_0 + theta_1 (age - center);
+    players debuting in `season` (no earlier effect) get the rookie mean m. Indexed by player."""
+    eff = eff.assign(player=eff.key // 10, season=2021 + eff.key % 10)
+    last = eff[eff.season < season].sort_values("season").groupby("player").last()
+    g = (season - last.season).astype(float)
+    rho = (l1 / g) / (l0 + l1 / g)
+    b = info.birth.reindex(last.index)
+    age_mid = ((pd.Timestamp(f"{season + 1}-01-01") - b).dt.days / 365.25 - g / 2).fillna(center).values
+    out = {}
+    for c in ("off", "dfn"):
+        th = prior[f"theta_{c}"]
+        out[c] = rho * (last[c] + g * (th[0] + th[1] * (age_mid - center)))
+    fx = pd.DataFrame(out)
+    rook = info.index[(info.debut == season).values].difference(fx.index)
+    return pd.concat([fx, pd.DataFrame(dict(off=prior["m_off"], dfn=prior["m_dfn"]), index=rook)])
 
 
 def forecast_effects(eff, season, l0=None, l1=None):

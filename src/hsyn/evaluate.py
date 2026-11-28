@@ -115,6 +115,18 @@ def ff_ll(train, season):
     return lambda r: player_part(r, fx)
 
 
+def ff_ll_prior(info):
+    """Log-link model with age drift and rookie prior (use resid=residuals_log)."""
+    from .rapm import forecast_effects_prior
+
+    def ff(train, season):
+        eff = fit_ll(train, info=info)
+        fx = forecast_effects_prior(eff, season, info, eff.attrs["prior"], L0, L1)
+        print(f"  prior {season}: " + ", ".join(f"{k}={np.round(v, 4)}" for k, v in eff.attrs["prior"].items()))
+        return lambda r: player_part(r, fx)
+    return ff
+
+
 def ff_llfm_rel(kappa, k=4):
     """Log link + chemistry with mu_U = kappa x (k-th activation threshold of each origin)."""
     def ff(train, season):

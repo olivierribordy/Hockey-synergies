@@ -130,3 +130,17 @@ def test_penalties(data):
     assert np.isfinite(t.pen).all() and abs(t.drawn_exc.sum()) < 0.2 * t.drawn.sum()
     sh = penalties.split_half(c, pos, "drawn", min_toi=1.0)
     assert sh["n"].min() > 10
+
+
+def test_age_rookie_prior(data):
+    r = rows.load_ev2(YRS)
+    players = np.unique(np.concatenate(r.off.values))
+    rng = np.random.default_rng(0)
+    info = pd.DataFrame(dict(birth=pd.Timestamp("1995-01-01") + pd.to_timedelta(rng.integers(0, 4000, len(players)), "D"),
+                             debut=rng.choice([2015, 2022, 2023, 2024], len(players)), pos="C"), index=players)
+    eff = rapm.fit_ll(YRS, info=info)
+    pr = eff.attrs["prior"]
+    assert len(pr["theta_off"]) == 2 and np.isfinite(pr["m_dfn"])
+    fx = rapm.forecast_effects_prior(eff, 2024, info, pr)
+    rook = info.index[info.debut == 2024].difference(eff.key // 10)
+    assert np.allclose(fx.loc[rook, "off"], pr["m_off"])
