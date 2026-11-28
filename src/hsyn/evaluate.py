@@ -225,10 +225,43 @@ def starters(S):
     return out
 
 
-def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP):
+def expected_pp_minutes(S, pos, m, L_PEN=None):
+    """Per game (index) and side (0 away, 1 home): expected PP minutes from the players' penalty rates.
+
+    Rates are fitted on seasons < S and forecast to S; t_i = the player's TOI in the game (oracle lineups).
+    n_A = (expected drawn by A + expected taken by B) / 2 weighted penalties, T_PP_A = m * n_A.
+    """
+    from . import penalties
+    L_PEN = penalties.L_PEN if L_PEN is None else L_PEN
+    train = list(range(2021, S))
+    c = penalties.counts(train)
+    pg = penalties.player_games([S])
+    pg = pg[pg.player.map(pos).isin(["F", "D"])]
+    sides = []
+    for y in (S,):
+        st = read_stints(y)
+        side = pd.concat([st[["game", c_]].rename(columns={c_: "player"}).assign(home=h)
+                          for c_, h in (("H", 1), ("A", 0))]).explode("player").dropna()
+        sides.append(side.astype({"player": np.int64}).drop_duplicates(["game", "player"]))
+    pg = pg.merge(pd.concat(sides), on=["game", "player"], how="left")
+    exp = {}
+    for kind in ("drawn", "taken"):
+        f = penalties.fit(c, pos, kind, *L_PEN[kind])
+        co = f["coef"]
+        last = max([k for k in co if k.startswith("season_")], default=None)
+        base = co["icpt"] + (co[last] if last else 0.0) + co["isD"] * (pg.player.map(pos) == "D").values
+        dl = forecast_vals(f["keys"], f["eff"].delta.values, S, *L_PEN[kind]).reindex(pg.player.values).fillna(0).values
+        exp[kind] = (pg.assign(x=pg.toi.values * np.exp(base + dl)).groupby(["game", "home"]).x.sum().unstack("home"))
+    n = {h: 0.5 * (exp["drawn"][h] + exp["taken"][1 - h]) for h in (0, 1)}
+    return pd.DataFrame({h: m * n[h] for h in (0, 1)})
+
+
+def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None):
     """v2: home-win probabilities of season S under v1, v1+pp, v1+fg and v2 (all models fitted on seasons < S).
 
     s : shot table with goalies (finishing.shots_with_goalies). Oracle lineups (actual units and starters).
+    pos : player positions (meta.positions); if given, adds v2+pen, where each team's PP time comes from its
+          players' penalty rates (expected_pp_minutes) instead of the league average.
     """
     t0 = time.time()
     train, prev = list(range(2021, S)), league_stats(S - 1)
@@ -285,6 +318,15 @@ def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP):
         "v1+fg": {h: (x5[h] + xpp_lg) * fin[h] * gk[opp[h]] + other2[1 - h] for h in (0, 1)},
         "v2": {h: (x5[h] + xp[h]) * fin[h] * gk[opp[h]] + other2[1 - h] for h in (0, 1)},
     }
+    if pos is not None:
+        from . import penalties
+        m = rp_prev.dur.sum() / 60 / penalties.load_penalties([S - 1], rp_prev.game.unique()).weight.sum()
+        TPP = expected_pp_minutes(S, pos, m).reindex(sc.index)
+        TPP = TPP.fillna({0: T_PP, 1: T_PP})
+        xpe = {h: RP[h].values * TPP[h].values / 60 for h in (0, 1)}
+        lam["v2+pen"] = {h: (x5[h] + xpe[h]) * fin[h] * gk[opp[h]] + other2[1 - h] for h in (0, 1)}
+        print(f"origin {S}: PP min per weighted penalty m = {m:.2f}, team PP time per game "
+              f"mean {np.nanmean(TPP.values):.2f} (league {T_PP:.2f}), sd {np.nanstd(TPP.values):.2f}")
     out = pd.DataFrame(index=sc.index)
     for k, l in lam.items():
         out[k] = p_home_win(l[1], l[0])

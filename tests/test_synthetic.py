@@ -53,8 +53,9 @@ def test_fm_and_projection(data):
 
 def test_backtest_v2_runs(data):
     s = finishing.shots_with_goalies(YRS)
-    bt = evaluate.backtest_v2(2023, s)
-    assert set(["v1", "v1+pp", "v1+fg", "v2", "y"]) <= set(bt.columns)
+    bt = evaluate.backtest_v2(2023, s, pos=meta.positions(YRS))
+    assert set(["v1", "v1+pp", "v1+fg", "v2", "v2+pen", "y"]) <= set(bt.columns)
+    assert bt["v2+pen"].between(0, 1).all()
     assert bt[["v1", "v2"]].apply(lambda c: c.between(0, 1).all()).all()
 
 
