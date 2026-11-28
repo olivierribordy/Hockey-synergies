@@ -22,7 +22,7 @@ from .evaluate import league_stats, starters
 from .finishing import L_FIN, fit_fin_years
 from .fm import fit_ll_fm, synergy
 from .meta import season_scores
-from .rapm import L0, L1, fit_ll, forecast_effects, forecast_vals, player_part
+from .rapm import L0, L1, fit_ll, forecast_effects, forecast_effects_prior, forecast_vals, player_part
 from .rows import load_ev2, load_pp, read_stints
 from .special import L_PP, fit_pp
 
@@ -117,17 +117,18 @@ def inputs_final(S, mfit, ppfit, finfit, penfit=None, pos=None):
                 pen=None if penfit is None else penalties.rate_inputs(penfit["fits"], S, "current"), pos=pos)
 
 
-def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None):
+def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None):
     """Inputs fitted on seasons < S only and forecast to S (backtests): 5v5 (log link, + chemistry),
     PP/PK with that origin's 5v5 prior, finishing / goalies, and (if pos is given) penalty rates.
+    info (meta.player_info): age drift and rookie prior in the 5v5 model and its forecast.
     s: shot table with goalies."""
     train = list(range(FS, S))
     if chemistry:
-        m = fit_ll_fm(train, k=k, mu_rel=kappa)
+        m = fit_ll_fm(train, k=k, mu_rel=kappa, info=info)
         eff5, U = m["eff"], m["U"]
     else:
-        eff5, U = fit_ll(train), None
-    fx5 = forecast_effects(eff5, S, L0, L1)
+        eff5, U = fit_ll(train, info=info), None
+    fx5 = _forecast5(eff5, S, info)
     pp = fit_pp(train, eff5, *L_PP)
     ks, phv, kg, gav = fit_fin_years(s, train, *L_FIN)
     return dict(eff=fx5, U=U, k=k,
@@ -136,7 +137,14 @@ def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, 
                 k_o=pp["k_o"], k_d=pp["k_d"], pen=_pen_inputs(train, S, pos, "forecast"), pos=pos)
 
 
-def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None):
+def _forecast5(eff5, S, info):
+    """5v5 forecast to S: with the age / rookie prior if it was fitted, plain rho_g otherwise."""
+    if info is not None and "prior" in eff5.attrs:
+        return forecast_effects_prior(eff5, S, info, eff5.attrs["prior"], L0, L1)
+    return forecast_effects(eff5, S, L0, L1)
+
+
+def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None):
     """Inputs refitted on seasons < S PLUS the games of season S with ID <= upto (projections at a cutoff).
 
     Players with games in S before the cutoff get their (smoothed) season-S effect; the others get the
@@ -144,11 +152,11 @@ def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_P
     """
     years = list(range(FS, S + 1))
     if chemistry:
-        m = fit_ll_fm(years, k=k, mu_rel=kappa, upto=upto)
+        m = fit_ll_fm(years, k=k, mu_rel=kappa, upto=upto, info=info)
         eff5, U = m["eff"], m["U"]
     else:
-        eff5, U = fit_ll(years, upto=upto), None
-    fx5 = forecast_effects(eff5, S, L0, L1)
+        eff5, U = fit_ll(years, upto=upto, info=info), None
+    fx5 = _forecast5(eff5, S, info)
     eff = pd.DataFrame(dict(off=_season_slice(eff5.key, eff5.off, S), dfn=_season_slice(eff5.key, eff5.dfn, S)))
     eff = eff.combine_first(fx5)
 

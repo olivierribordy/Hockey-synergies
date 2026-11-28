@@ -144,3 +144,20 @@ def test_age_rookie_prior(data):
     fx = rapm.forecast_effects_prior(eff, 2024, info, pr)
     rook = info.index[info.debut == 2024].difference(eff.key // 10)
     assert np.allclose(fx.loc[rook, "off"], pr["m_off"])
+
+
+def test_fm_prior_and_origin_inputs(data):
+    r = rows.load_ev2(YRS)
+    players = np.unique(np.concatenate(r.off.values))
+    rng = np.random.default_rng(1)
+    info = pd.DataFrame(dict(birth=pd.Timestamp("1995-01-01") + pd.to_timedelta(rng.integers(0, 4000, len(players)), "D"),
+                             debut=rng.choice([2015, 2022, 2023], len(players)), pos="C"), index=players)
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8, info=info)
+    assert "prior" in m["eff"].attrs
+    s = finishing.shots_with_goalies(YRS)
+    inp = project.inputs_origin(2023, s, k=2, info=info)
+    rook = info.index[info.debut == 2023]
+    seen = set(rows.load_ev2([2021, 2022]).off.explode().astype(int))
+    new = [p for p in rook if p not in seen]
+    if new:
+        assert np.allclose(inp["eff"].loc[new, "off"], inp["eff"].loc[new[0], "off"])

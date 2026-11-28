@@ -10,7 +10,7 @@ import pandas as pd
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from .rapm import L0, L1, solve_pcg
+from .rapm import L0, L1, penalty_prior, prior_design, solve_pcg
 from .rows import design_ps, diff_matrix, incidence, load_ev2, pair_MB, penalty, player_block
 
 
@@ -62,7 +62,7 @@ def top_directions(M, players, k=6, names=None, teams=None, n_show=8):
     return pd.DataFrame(rows)
 
 
-def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=L0, l1=L1, upto=None):
+def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=L0, l1=L1, upto=None, info=None):
     """Log-link RAPM + offensive low-rank synergy (Lambda = I) with spectral initialization.
 
     Objective: sum(mu - Y*eta) + 1/2 beta' Pl beta + mu_u/2 ||U||^2,  eta = X beta + f(U).
@@ -70,14 +70,19 @@ def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=
     Returns dict(eff = log-scale player-season effects (key, off, dfn), U = player -> k style vectors,
                  lam_over = top-k eigenvalues of M / 3600, i.e. the activation thresholds).
     upto: game-ID cutoff (games after it are ignored).
+    info: meta.player_info -> age drift and rookie prior (as rapm.fit_ll); eff.attrs["prior"] holds the estimates.
     """
     r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
     Q, nC = len(keys), len(cc)
     e, Y, ic = r.dur.values / 3600, r.y.values, 2 * Q
+    if info is not None:
+        A, rk = prior_design(keys, info)
+        X = sp.hstack([X, sp.csr_matrix((X.shape[0], 2 * (A.shape[1] + 1)))]).tocsr()
     beta = np.zeros(X.shape[1])
     beta[ic] = np.log(Y.sum() / e.sum())
-    Pl = (np.exp(beta[ic]) / 3600) * penalty(Q, nC, diff_matrix(keys), l0, l1)
+    Pl = (np.exp(beta[ic]) / 3600) * (penalty(Q, nC, diff_matrix(keys), l0, l1) if info is None
+                                      else penalty_prior(Q, nC, diff_matrix(keys), A, rk, l0, l1))
     B, players = incidence(r)
     BT = B.T.tocsr()
     P = len(players)
@@ -115,5 +120,8 @@ def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=
             mu = e * np.exp(eta)
             O = np.sum(mu - Y * eta) + 0.5 * beta @ (Pl @ beta) + 0.5 * mu_u * np.sum(U ** 2)
             print(f"it {it}: O {O:.2f}  sd(f) {f.std():.4f}  norms {np.linalg.norm(U, axis=0).round(3)}")
-    return dict(eff=pd.DataFrame(dict(key=keys, off=beta[:Q], dfn=beta[Q:2 * Q])),
-                U=pd.DataFrame(U, index=players), lam_over=vals / 3600)
+    eff = pd.DataFrame(dict(key=keys, off=beta[:Q], dfn=beta[Q:2 * Q]))
+    if info is not None:
+        x, kk = beta[2 * Q + nC:], A.shape[1]
+        eff.attrs["prior"] = dict(theta_off=x[:kk], m_off=x[kk], theta_dfn=x[kk + 1:2 * kk + 1], m_dfn=x[2 * kk + 1])
+    return dict(eff=eff, U=pd.DataFrame(U, index=players), lam_over=vals / 3600)
