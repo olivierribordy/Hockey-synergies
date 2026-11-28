@@ -38,3 +38,33 @@ def season_scores(y):
     rows = [dict(game=g, home=j["homeTeam"]["abbrev"], away=j["awayTeam"]["abbrev"],
                  hs=j["homeTeam"]["score"], as_=j["awayTeam"]["score"]) for g, j in iter_pbp(y)]
     return pd.DataFrame(rows).set_index("game")
+
+
+PLAYER = "https://api-web.nhle.com/v1/player/{p}/landing"
+
+
+def player_info(ids, sleep=0.05):
+    """Birth date and NHL debut season of players (landing endpoint, cached as raw/player_{id}.json.gz).
+
+    Returns DataFrame indexed by player: birth (Timestamp), debut (first regular season with NHL games,
+    as a start year, e.g. 2015 for 2015-16), pos.
+    """
+    import requests
+
+    from . import config
+    from .fetch import cget
+    sess, rows = requests.Session(), []
+    for p in ids:
+        j = cget(PLAYER.format(p=int(p)), config.raw_dir() / f"player_{int(p)}.json.gz", sess)
+        if j is None:
+            continue
+        nhl = [t["season"] // 10000 for t in j.get("seasonTotals", [])
+               if t.get("leagueAbbrev") == "NHL" and t.get("gameTypeId") == 2 and t.get("gamesPlayed", 0) > 0]
+        rows.append(dict(player=int(p), birth=pd.Timestamp(j.get("birthDate")) if j.get("birthDate") else pd.NaT,
+                         debut=min(nhl) if nhl else None, pos=j.get("position")))
+    return pd.DataFrame(rows).set_index("player")
+
+
+def age_on(info, season):
+    """Age (years, float) of each player on Jan. 1 of season `season` (e.g. 2025 -> Jan. 1, 2026)."""
+    return (pd.Timestamp(f"{season + 1}-01-01") - info.birth).dt.days / 365.25
