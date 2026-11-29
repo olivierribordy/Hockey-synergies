@@ -161,3 +161,13 @@ def test_fm_prior_and_origin_inputs(data):
     new = [p for p in rook if p not in seen]
     if new:
         assert np.allclose(inp["eff"].loc[new, "off"], inp["eff"].loc[new[0], "off"])
+
+
+def test_spectral_null_calibrated_without_chemistry(data):
+    """No chemistry in the synthetic data: with the default weak penalty, observed extremes stay near the null."""
+    r = rows.load_ev2(YRS)
+    pl = np.unique(np.concatenate(r.off.values))
+    m0 = dict(U=pd.DataFrame(np.zeros((len(pl), 2)), index=pl))
+    out = fm.spectral_test_sides(YRS, m0, n_boot=3, k=2, verbose=False)
+    nt = np.mean([x[0][0] for x in out["null"]["def"]])
+    assert out["obs"]["def"][0][0] < 1.25 * nt

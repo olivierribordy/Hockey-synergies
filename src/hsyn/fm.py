@@ -125,3 +125,81 @@ def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=
         x, kk = beta[2 * Q + nC:], A.shape[1]
         eff.attrs["prior"] = dict(theta_off=x[:kk], m_off=x[kk], theta_dfn=x[kk + 1:2 * kk + 1], m_dfn=x[2 * kk + 1])
     return dict(eff=eff, U=pd.DataFrame(U, index=players), lam_over=vals / 3600)
+
+
+def _irls_offset(X, Y, e, P, f, beta0, n_iter=12, tol=1e-6):
+    """Penalized quasi-Poisson IRLS with a fixed offset f (log scale)."""
+    beta = beta0.copy()
+    for _ in range(n_iter):
+        xb = X @ beta
+        mu = e * np.exp(xb + f)
+        new = solve_pcg((X.T @ sp.diags(mu) @ X).tocsr() + P, X.T @ (mu * (xb + (Y - mu) / mu)), x0=beta)
+        done = np.max(np.abs(new - beta)) < tol
+        beta = new
+        if done:
+            break
+    return beta
+
+
+def spectral_test_sides(years, mfit, info=None, n_boot=5, k=6, seed=0, l0=300.0, l1=3000.0, verbose=True):
+    """Spectral test of pair chemistry on DEFENCE (and, as a control, on offence) after the final model.
+
+    The log-link model is refitted with the offensive chemistry of mfit as a fixed offset (and the age / rookie
+    prior if info is given). Pair-excess matrices of the residuals: M_ij = sum over rows where i, j are both
+    on the attacking (offence) or defending (defence) side of 3600 (Y - mu). Defensive chemistry (pairs that
+    concede less than predicted) shows up as NEGATIVE eigenvalues of the defensive matrix; units that concede
+    more, as positive ones. Null: wild (Rademacher) bootstrap of the residuals, refitted with the same system.
+
+    Calibration: with the strong penalty of the rating model (L0, L1), residuals keep the part of every player's
+    true effect removed by shrinkage; that bias is player-aligned, inflates the pair spectrum, and the bootstrap
+    (whose "truth" is already shrunk) does not reproduce it, so the test becomes anti-conservative. On synthetic
+    data without chemistry, observed extremes exceed the null by ~20-40% at (L0, L1) and match it at weak
+    penalties, hence the default (l0, l1) = (300, 3000): an almost unshrunk additive fit for the test only.
+
+    Returns dict(obs = {side: (top, bottom)}, null = {side: [(top, bottom), ...]}, M = {side: matrix},
+    players = {side: ids}).
+    """
+    r = load_ev2(years, "xg")
+    X, keys, cc = design_ps(r)
+    Q, nC = len(keys), len(cc)
+    e, Y, ic = r.dur.values / 3600, r.y.values, 2 * Q
+    if info is not None:
+        A, rk = prior_design(keys, info)
+        X = sp.hstack([X, sp.csr_matrix((X.shape[0], 2 * (A.shape[1] + 1)))]).tocsr()
+    mu0 = Y.sum() / e.sum()
+    P = (mu0 / 3600) * (penalty(Q, nC, diff_matrix(keys), l0, l1) if info is None
+                        else penalty_prior(Q, nC, diff_matrix(keys), A, rk, l0, l1))
+    kk = mfit["U"].shape[1]
+    f = synergy(r, mfit["U"], np.ones(kk))
+    beta0 = np.zeros(X.shape[1])
+    beta0[ic] = np.log(mu0)
+    beta = _irls_offset(X, Y, e, P, f, beta0, n_iter=20)
+    mu = e * np.exp(X @ beta + f)
+
+    inc = {}
+    for side, col in (("off", "off"), ("def", "dfn")):
+        players = np.unique(np.concatenate(r[col].values))
+        pid = {p: j for j, p in enumerate(players)}
+        inc[side] = (player_block(r[col], pid, len(players), 0, 1.0)[:, :len(players)].tocsr(), players)
+
+    def spectra(res):
+        out, Ms = {}, {}
+        for side, (B, _) in inc.items():
+            Ms[side] = pair_MB(B, 3600 * res)
+            out[side] = extremes(Ms[side], k)
+        return out, Ms
+
+    obs, M = spectra(Y - mu)
+    if verbose:
+        for side in obs:
+            print(f"observed {side}: top {np.round(obs[side][0], 1)}  bottom {np.round(obs[side][1], 1)}")
+    rng, null = np.random.default_rng(seed), {s_: [] for s_ in inc}
+    for b in range(n_boot):
+        Ys = mu + rng.choice([-1.0, 1.0], len(Y)) * (Y - mu)
+        bs = _irls_offset(X, Ys, e, P, f, beta)
+        sp_b, _ = spectra(Ys - e * np.exp(X @ bs + f))
+        for side in sp_b:
+            null[side].append(sp_b[side])
+        if verbose:
+            print(f"null draw {b}: " + "  ".join(f"{s_} top {sp_b[s_][0][0]:.1f} bottom {sp_b[s_][1][0]:.1f}" for s_ in sp_b))
+    return dict(obs=obs, null=null, M=M, players={s_: v[1] for s_, v in inc.items()})
