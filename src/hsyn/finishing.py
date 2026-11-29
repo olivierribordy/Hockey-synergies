@@ -13,7 +13,8 @@ from .rapm import forecast_vals, solve_pcg
 from .rows import diff_matrix, read_stints
 
 FS = config.FIRST_SEASON
-L_FIN = (10, 100)            # (lam0, lam1) chosen by CV
+L_FIN = (10, 100)            # shooters (lam0, lam1), chosen by CV
+L_FIN_G = (100, 30)          # goalies (lam0, lam1), chosen by CV (cv_goalies, Nov. 2026)
 
 
 def shots_with_goalies(years):
@@ -106,9 +107,9 @@ def cv_goalies(s, l0gs, l1gs, l0=L_FIN[0], l1=L_FIN[1], K=5):
     return err / len(s)
 
 
-def fit_finishing(s, l0=L_FIN[0], l1=L_FIN[1], l0g=None, l1g=None):
+def fit_finishing(s, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G[0], l1g=L_FIN_G[1]):
     """Fit on all shots of s -> dict(phi = DataFrame(key, phi), gam = DataFrame(key, gam), X, ks, kg, P).
-    (l0g, l1g): separate goalie penalty (default: same as shooters)."""
+    (l0g, l1g): goalie penalty (None: same as shooters)."""
     X, ks, kg = design_fin(s)
     P = pen_fin(ks, kg, l0, l1, l0g, l1g)
     b = fit_fin(X, s.goal.values.astype(float), offset(s), P)
@@ -156,15 +157,15 @@ def split_half_reliability(s, fit, fin, min_shots=100):
     return r12, 2 * r12 / (1 + r12)
 
 
-def fit_fin_years(s, years, l0=L_FIN[0], l1=L_FIN[1]):
+def fit_fin_years(s, years, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G[0], l1g=L_FIN_G[1]):
     """Finishing/goalie model fitted on `years` only -> (shooter keys, phi, goalie keys, gamma)."""
     ss = s[s.season.isin(years).values].reset_index(drop=True)
     X, ks, kg = design_fin(ss)
-    b = fit_fin(X, ss.goal.values.astype(float), offset(ss), pen_fin(ks, kg, l0, l1))
+    b = fit_fin(X, ss.goal.values.astype(float), offset(ss), pen_fin(ks, kg, l0, l1, l0g, l1g))
     return ks, b[:len(ks)], kg, b[len(ks):]
 
 
-def forecast_fin(s, season, l0=L_FIN[0], l1=L_FIN[1]):
+def forecast_fin(s, season, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G[0], l1g=L_FIN_G[1]):
     """phi and gamma forecast to `season` from fits on all earlier seasons present in s -> (phi, gam) by player."""
-    ks, phv, kg, gav = fit_fin_years(s, list(range(FS, season)), l0, l1)
-    return forecast_vals(ks, phv, season, l0, l1), forecast_vals(kg, gav, season, l0, l1)
+    ks, phv, kg, gav = fit_fin_years(s, list(range(FS, season)), l0, l1, l0g, l1g)
+    return forecast_vals(ks, phv, season, l0, l1), forecast_vals(kg, gav, season, l0g, l1g)

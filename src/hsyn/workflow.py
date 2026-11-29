@@ -18,7 +18,7 @@ def final_model(years, tag, k=4, mu_rel=0.8, refresh=False, verbose=False, prior
     mfit = cache.memo(f"mfit{'_prior' if prior else ''}_{tag}", fm.fit_ll_fm, years, k=k, mu_rel=mu_rel,
                       verbose=verbose, info=info, refresh=refresh)
     s = finishing.shots_with_goalies(years)
-    finfit = cache.memo(f"fin_{tag}", finishing.fit_finishing, s, refresh=refresh)
+    finfit = cache.memo(f"fin_g_{tag}", finishing.fit_finishing, s, refresh=refresh)
     s = finishing.attach_effects(s, finfit["phi"], finfit["gam"])
     fin, gk = finishing.season_tables(s, names)
     ppfit = cache.memo(f"pp_{tag}", special.fit_pp, years, mfit["eff"], refresh=refresh)

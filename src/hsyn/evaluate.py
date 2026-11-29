@@ -10,7 +10,7 @@ import statsmodels.api as sm
 from scipy.special import logit
 from scipy.stats import skellam
 
-from .finishing import L_FIN, fit_fin_years
+from .finishing import L_FIN, L_FIN_G, fit_fin_years
 from .fm import fit_ll_fm, synergy
 from .meta import game_teams, season_scores
 from .rapm import L0, L1, fit_ll, fit_ps, forecast_effects, forecast_vals, player_part, residuals
@@ -276,10 +276,11 @@ def expected_pp_minutes(S, pos, m, L_PEN=None, T_league=None):
     return out
 
 
-def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None):
+def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None, L_FIN_G=L_FIN_G):
     """v2: home-win probabilities of season S under v1, v1+pp, v1+fg and v2 (all models fitted on seasons < S).
 
     s : shot table with goalies (finishing.shots_with_goalies). Oracle lineups (actual units and starters).
+    L_FIN_G : goalie penalty (pass L_FIN to reproduce the shared-penalty v2 of Nov. 2026).
     pos : player positions (meta.positions); if given, adds v2+pen, where each team's PP time comes from its
           players' penalty rates (expected_pp_minutes) instead of the league average.
     """
@@ -307,8 +308,8 @@ def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None):
                    rp.dur.values.astype(float)).reindex(sc.index).fillna(base_pp)
 
     # finishing (attackers' e^phi weighted by game TOI x previous-season shot rate) and starting goalies
-    ks, phv, kg, gav = fit_fin_years(s, train, *L_FIN)
-    phi_fx, gam_fx = forecast_vals(ks, phv, S, *L_FIN), forecast_vals(kg, gav, S, *L_FIN)
+    ks, phv, kg, gav = fit_fin_years(s, train, *L_FIN, *L_FIN_G)
+    phi_fx, gam_fx = forecast_vals(ks, phv, S, *L_FIN), forecast_vals(kg, gav, S, *L_FIN_G)
     rprev = load_ev2([S - 1], "xg")
     toi_prev = (pd.DataFrame(dict(player=rprev.off, t=rprev.dur)).explode("player")
                 .astype({"player": np.int64}).groupby("player").t.sum())

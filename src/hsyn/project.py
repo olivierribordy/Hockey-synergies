@@ -19,7 +19,7 @@ from scipy.stats import skellam
 
 from . import config, penalties
 from .evaluate import league_stats, starters
-from .finishing import L_FIN, fit_fin_years
+from .finishing import L_FIN, L_FIN_G, fit_fin_years
 from .fm import fit_ll_fm, synergy
 from .meta import season_scores
 from .rapm import L0, L1, fit_ll, forecast_effects, forecast_effects_prior, forecast_vals, player_part
@@ -117,7 +117,7 @@ def inputs_final(S, mfit, ppfit, finfit, penfit=None, pos=None):
                 pen=None if penfit is None else penalties.rate_inputs(penfit["fits"], S, "current"), pos=pos)
 
 
-def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None):
+def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None, L_FIN_G=L_FIN_G):
     """Inputs fitted on seasons < S only and forecast to S (backtests): 5v5 (log link, + chemistry),
     PP/PK with that origin's 5v5 prior, finishing / goalies, and (if pos is given) penalty rates.
     info (meta.player_info): age drift and rookie prior in the 5v5 model and its forecast.
@@ -130,9 +130,9 @@ def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, 
         eff5, U = fit_ll(train, info=info), None
     fx5 = _forecast5(eff5, S, info)
     pp = fit_pp(train, eff5, *L_PP)
-    ks, phv, kg, gav = fit_fin_years(s, train, *L_FIN)
+    ks, phv, kg, gav = fit_fin_years(s, train, *L_FIN, *L_FIN_G)
     return dict(eff=fx5, U=U, k=k,
-                phi=forecast_vals(ks, phv, S, *L_FIN), gam=forecast_vals(kg, gav, S, *L_FIN),
+                phi=forecast_vals(ks, phv, S, *L_FIN), gam=forecast_vals(kg, gav, S, *L_FIN_G),
                 dev_o=forecast_vals(pp["ko"], pp["dev_o"], S, *L_PP), dev_d=forecast_vals(pp["kd"], pp["dev_d"], S, *L_PP),
                 k_o=pp["k_o"], k_d=pp["k_d"], pen=_pen_inputs(train, S, pos, "forecast"), pos=pos)
 
@@ -144,7 +144,8 @@ def _forecast5(eff5, S, info):
     return forecast_effects(eff5, S, L0, L1)
 
 
-def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None):
+def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None,
+                    L_FIN_G=L_FIN_G):
     """Inputs refitted on seasons < S PLUS the games of season S with ID <= upto (projections at a cutoff).
 
     Players with games in S before the cutoff get their (smoothed) season-S effect; the others get the
@@ -163,9 +164,9 @@ def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_P
     pp = fit_pp(years, eff5, *L_PP, upto=upto)
     cur_or_fx = lambda keys, vals, lams: _season_slice(keys, vals, S).combine_first(forecast_vals(keys, vals, S, *lams))
     s_cut = s[(s.season < S) | ((s.season == S) & (s.game <= upto))]
-    ks, phv, kg, gav = fit_fin_years(s_cut, years, *L_FIN)
+    ks, phv, kg, gav = fit_fin_years(s_cut, years, *L_FIN, *L_FIN_G)
     return dict(eff=eff, U=U, k=k,
-                phi=cur_or_fx(ks, phv, L_FIN), gam=cur_or_fx(kg, gav, L_FIN),
+                phi=cur_or_fx(ks, phv, L_FIN), gam=cur_or_fx(kg, gav, L_FIN_G),
                 dev_o=cur_or_fx(pp["ko"], pp["dev_o"], L_PP), dev_d=cur_or_fx(pp["kd"], pp["dev_d"], L_PP),
                 k_o=pp["k_o"], k_d=pp["k_d"], pen=_pen_inputs(years, S, pos, "current", upto), pos=pos)
 
