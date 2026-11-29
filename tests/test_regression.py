@@ -33,7 +33,7 @@ def shots():
 
 @pytest.mark.slow
 def test_game_backtests(shots, expected):
-    BT = pd.concat([evaluate.backtest_v2(S, shots) for S in (2023, 2024, 2025)])
+    BT = pd.concat([evaluate.backtest_v2(S, shots, L_FIN_G=finishing.L_FIN) for S in (2023, 2024, 2025)])   # Nov. 2026 setting
     tab = evaluate.summarize(BT, ["v1", "v1+pp", "v1+fg", "v2"], "v1")
     close(tab.loc["v1", "logloss"], expected["backtest_v1_loglink_logloss"])
     close(tab.loc["v2", "logloss"], expected["backtest_v2_logloss"])

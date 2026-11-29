@@ -1,5 +1,7 @@
 # Results
 
+All results use only data available before the forecast date. Section numbers refer to the original research notebook.
+
 Main validation results of the model. Each one uses only data available before the forecast date.
 
 ## Game-level backtest (2023-24 to 2025-26, 3,915 games)
@@ -23,7 +25,7 @@ Paired differences with v1 (positive = better):
 
 ## Standings backtest (projection from late November)
 
-`notebooks/03_standings_backtest.ipynb` and `05_projection_variants.ipynb`.
+`notebooks/03_standings_backtest.ipynb`.
 
 Cutoffs are 2023-11-27, 2024-11-25 and 2025-11-22, after about 21 games. The last two match the dates of Dom Luszczyszyn's published projections (The Athletic).
 
@@ -52,6 +54,31 @@ Variants:
 - None of the RMSE differences is significant. The SE on ΔMSE is about 6–10, so only gaps of about 0.3 point of RMSE could be detected.
 - Errors are correlated at about 0.9 across methods. Luck over the remaining ~60 games alone gives about 6 points of RMSE.
 - The robust difference is calibration of the spread: this model sits at 0.94–1.07, the regressed pace is too timid (1.17), and the published projection is over-dispersed (0.82 in 2024-25, 0.69 in 2025-26).
+
+## Refinements (Nov. 2026)
+
+Each refinement was kept only if an out-of-sample test supported it.
+
+**Penalties drawn / taken** (`penalties`, notebook 05).
+- Value of a penalty: $v=0.161$ net PP goals per weighted penalty (minor = 1, major = 2.5).
+- Split-half persistence of per-60 rates: drawn 0.53–0.57, taken 0.46–0.55 per half-season, i.e. about 0.70 / 0.66 per season.
+- Shrinkage by game-grouped CV: drawn $(3,100)$, taken $(1,300)$. SD over regulars: 0.83 goals per season.
+- In player value: McDavid +3.7 goals in 2025-26 (league best), Zadorov −3.2.
+- In team forecasts (team PP time from players' rates): neutral at game level, $+0.0001\pm0.0002$. A first version used in-game TOI as exposure; it leaked game-state information and lost $0.0007\pm0.0002$, and pre-game TOI fixed it.
+
+**Rookie prior and age drift** (`rapm.fit_ll(..., info)`).
+- Diagnosis: the plain forecast over-rated rookies by $0.106\pm0.046$ xG/60 on ice. It under-rated players aged 22–24 (+0.043) and over-rated players over 34 (−0.055).
+- Fix: jointly estimated rookie mean ($m_{\text{off}}\approx-0.035$, $m_{\text{dfn}}\approx-0.015$, log scale) and linear age drift ($\theta_1\approx-0.001$ per year of age per season, zero near 28).
+- Rolling harness, gain over the plain log link: xG $+0.0020\pm0.0010$, goals $+0.0071\pm0.0029$. The residual bias by age and status disappears.
+
+**Goalie shrinkage** (`finishing.cv_goalies`, `cv_goalies_forecast`).
+- **Descriptive** (in-season CV, current-season value): $(\lambda_0,\lambda_1)=(100,30)$, i.e. strong shrinkage and little carry-over.
+- **Predictive** (rolling CV on the next season's shots): $(300,10^4)$, i.e. a heavily shrunk career level. It beats the former shared setting $(10,100)$ by $1.35\times10^{-4}$ log-loss per shot ($z\approx2.5$).
+- At game level, every goalie setting is within the noise ($\pm0.0015$).
+
+**OT rate** in projections: shrunk toward the previous season's rate ($n_0=400$ games). This removes a +1.7 point bias on 2025-26 totals.
+
+**Passing (tested, rejected).** A playmaker's "setup" effect, meaning teammates finishing above their own $\varphi$ while he is on ice, has no split-half persistence (correlation 0.01 on average over 2021–25). So there is no passing component to add beyond on-ice xG.
 
 ## Current season
 

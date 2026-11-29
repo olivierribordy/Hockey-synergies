@@ -4,10 +4,11 @@ Package to model NHL performance taking multiplicative amplification between pla
 
 `hsyn` turns NHL shift charts and play-by-play into player ratings and team projections. It covers:
 - an xG model;
-- a log-link RAPM with smoothed player-season effects;
+- a log-link RAPM with smoothed player-season effects, an age drift and a rookie prior;
 - unit chemistry (a factorization-machine term, plus a spectral test of whether it is needed);
-- shooter finishing net of goaltending;
+- shooter finishing net of goaltending, with separate descriptive and predictive goalie shrinkage;
 - power play / penalty kill with a 5v5 prior;
+- penalties drawn and taken;
 - game-level and standings backtests;
 - season simulations.
 
@@ -23,13 +24,15 @@ Requires Python ≥ 3.9.
 
 ## Data directory
 
-All reads and writes go to one data directory, laid out the same way as the original notebook:
+All reads and writes go to one data directory:
 
 ```
 raw/{game}_pbp.json.gz, _sh.json.gz, _box.json.gz, _T{H,V}.html.gz   cached API responses
+raw/player_{id}.json.gz                                              birth dates, debuts (meta.player_info)
 stints_{y}.parquet, shots_{y}.parquet, log_{y}.csv                   pipeline.run_season
 stints_x_{y}.parquet, shots_x.parquet                                xg.fit_xg
 cache/*.pkl                                                          cache.memo (expensive fits)
+benchmarks/                                                          optional external projections (not versioned)
 ```
 
 Point the package at it with `hsyn.set_data_dir("~/hockey/data")`, or set the environment variable `HSYN_DATA`. The data is not versioned (see `.gitignore`).
@@ -42,54 +45,55 @@ from hsyn import workflow, project
 
 hsyn.set_data_dir("~/hockey/data")
 YEARS = [2021, 2022, 2023, 2024, 2025, 2026]
-F = workflow.final_model(YEARS, tag="2026-11-27")         # cached after the first run
-inp = project.inputs_final(2026, F["mfit"], F["ppfit"], F["finfit"])
-proj, pts, model = project.project_current(2026, inp, F["s"])
+F = workflow.final_model(YEARS, tag="xg-2026-11-26")      # every fit cached after the first run
+inp = project.inputs_final(2026, F["mfit"], F["ppfit"], F["finfit_fx"], F["penfit"], F["pos"])
+proj, pts, model = project.project_current(2026, inp, F["s"], tau_n0=400)
 ```
 
-The `notebooks/` folder contains thin drivers:
+The `tag` labels the data version (date of the last xG refit). Change it only when the data change.
+
+## Notebooks
 
 | Notebook | Content |
 |---|---|
 | `01_final_model` | Update data, refit xG, final model, leaderboards |
 | `02_current_projection` | Projected standings of the current season |
-| `03_standings_backtest` | Projections from Nov. 27 against final standings, vs baselines, 2023–2025 |
-| `04_game_backtests` | Game-level backtests v1 / v2 |
-| `05_projection_variants` | Projection variants (OT-rate shrinkage, in-season refit) and external benchmark |
+| `03_standings_backtest` | Projections from late November against final standings, vs baselines (and optional external projections), 2023–2025 |
+| `04_game_backtests` | Game-level backtests (v1, v2, v2+pen) |
+| `05_refinements` | Tests behind the refinements: penalties, age / rookie prior, goalie shrinkage |
 
-## Modules (original notebook sections)
+## Model
 
-| Module | Content | Sections |
+| Component | Model | Tuning |
 |---|---|---|
-| `fetch` | API with disk cache, HTML TOI fallback | 1, 3, 3.1 |
-| `stints`, `features`, `pipeline` | Stints, shot features, QC, `run_season` | 2, 4–6 |
-| `meta` | Names, positions, teams, scores from cached play-by-play | — |
-| `xg` | `prep_xg`, `formula`, `cv_xg`, `seq_adjust`, `fit_xg` | 7–9, 19.2 |
-| `rows` | `load_ev`, `load_ev2` (carryover), `load_pp`, designs, `diff_matrix`, `penalty` | 10, 11, 15.1, 21 |
-| `rapm` | `fit_ps`, `fit_ll`, `forecast_effects`, `player_part`, `residuals_log` | 10–13, 15.2, 16 |
-| `fm` | `fit_ll_fm`, `synergy`, `extremes`, `wild_spectra`, `top_directions` | 14, 15, 17 |
-| `finishing` | `fit_finishing`, `attach_effects`, `season_tables`, `fit_fin_years` | 20 |
-| `special` | `fit_pp` (explicit 5v5 prior), `pp_tables`, `cv_pp` | 21 |
-| `penalties` | Penalties drawn / taken: `counts`, `split_half`, `cv`, `fit`, `value_per_penalty`, `season_table` | new |
-| `value` | `contributions`, `leaderboard`, `season_board`, `pace_board`, `unexplained_persistence` | 19, 22, 23 |
-| `evaluate` | `Harness` (rolling origins), `backtest_games` (v1), `backtest_v2`, `summarize`, `calibration` | 12, 13, 16, 24 |
-| `project` | `TeamModel`, `simulate`, `project_current`, `inputs_origin`, `backtest_standings` | step B |
-| `cache`, `workflow` | Disk cache of fits; `final_model` loader | — |
+| xG | Logistic GLM, centred splines, season effects on tips / rebounds / rush, flurry adjustment | Game-grouped CV |
+| 5v5 | Log-link player-season RAPM, $\lambda_0\|\beta-m\,r\|^2+\lambda_1\|D\beta-A\theta\|^2$ (rookie mean $m$, age drift $a=\theta_0+\theta_1(\text{age}-28)$) | $(\lambda_0,\lambda_1)=(10^4,3\cdot10^5)$; $m,\theta$ estimated jointly |
+| Chemistry | Rank-4 factorization machine on offensive units, $\mu_U=0.8\times$ activation threshold | Rolling harness |
+| Finishing | $\operatorname{logit}P=\operatorname{logit}p+\varphi_{\text{shooter}}-\gamma_{\text{goalie}}$ | Shooters (10, 100); goalies (100, 30) descriptive, (300, 10⁴) predictive |
+| PP / PK | Log link, prior $\kappa\cdot$5v5 effect + PP-specific deviation | (30, 300) |
+| Penalties | Poisson rates drawn / taken per player-season, value $v$ = net PP goals per penalty | drawn (3, 100), taken (1, 300) |
+| Teams | Recent deployment (15 games), multiplicative scale, PP time from penalty rates | Level $c$ and OT rate calibrated on games played |
 
-## Differences from the notebook
+## Modules
 
-The computations are unchanged. They were checked against the notebook's own functions on a synthetic dataset, where 36 of 40 comparisons are identical to 1e-10. The 4 exceptions involve the chemistry factors, whose eigenvectors have an arbitrary sign: ARPACK uses a random start, and two runs of the old code differ in the same way. In absolute value the factors agree to 1e-9.
+| Module | Content |
+|---|---|
+| `fetch` | API with disk cache, HTML TOI fallback |
+| `stints`, `features`, `pipeline` | Stints, shot features, QC, `run_season` |
+| `meta` | Names, positions, teams, scores; `player_info` (birth dates, NHL debuts) |
+| `xg` | `prep_xg`, `formula`, `cv_xg`, `seq_adjust`, `fit_xg` |
+| `rows` | `load_ev`, `load_ev2` (carryover), `load_pp`, designs, `diff_matrix`, `penalty` |
+| `rapm` | `fit_ps`, `fit_ll` (optional age / rookie prior), `forecast_effects(_prior)`, `player_part`, `residuals_log` |
+| `fm` | `fit_ll_fm`, `synergy`, `extremes`, `wild_spectra`, `top_directions` |
+| `finishing` | `fit_finishing`, `attach_effects`, `season_tables`, `fit_fin_years`, `cv_goalies`, `cv_goalies_forecast` |
+| `special` | `fit_pp` (explicit 5v5 prior), `pp_tables`, `cv_pp` |
+| `penalties` | `counts`, `split_half`, `cv`, `fit`, `fit_all`, `value_per_penalty`, `season_table` |
+| `value` | `contributions`, `leaderboard`, `season_board`, `pace_board`, `unexplained_persistence` |
+| `evaluate` | `Harness` (rolling origins), `backtest_games` (v1), `backtest_v2` (+ `v2+pen`), `summarize`, `calibration` |
+| `project` | `TeamModel`, `simulate`, `project_current`, `inputs_final` / `_origin` / `_inseason`, `backtest_standings` |
+| `cache`, `workflow` | Disk cache of fits; `final_model` loader |
 
-What changed:
-- **No hidden globals.** Shots, effects and the 5v5 prior are passed as arguments. For example, `special.fit_pp(years, eff5)` replaces the temporary swap of `E5`, and `evaluate.backtest_v2(S, s)` takes the shot table.
-- **Generalized xG formula and preparation.** `xg.formula(seasons)` and `prep_xg(df, seasons)` replace `F_SEAS`, `F_SEAS26`, `prep2` and `prep3`, and produce the same strings and columns.
-- **`league_stats(y, games)`** can be restricted to the games played before a cutoff, so the standings backtest does not leak.
-- **`project.TeamModel`** packages "step B" with:
-  - league-centred strengths;
-  - the level calibration $c$;
-  - tie rates calibrated on the season played.
-
-  In the standings-backtest draft from the chat, "other" goals were added with the home and away indices swapped. That is fixed here: index 0 is home, as in `league_stats`.
+A game-ID cutoff `upto` is accepted by the loaders and the fits, so that in-season backtests never see games after their cutoff.
 
 ## Results
 
@@ -98,6 +102,8 @@ See [`docs/results.md`](docs/results.md) for the validation results, and [`docs/
 ## Tests
 
 ```bash
-pytest                                   # unit + synthetic end-to-end (about 10 s)
+pytest                                   # unit + synthetic end-to-end (about 20 s)
 HSYN_DATA=~/hockey/data pytest -m data   # regression on the real data against tests/expected.json (slow)
 ```
+
+The package started as a refactor of a single research notebook. That refactor was checked against the notebook's own functions on synthetic data: every comparison agreed to $10^{-9}$, up to the arbitrary sign of chemistry eigenvectors.
