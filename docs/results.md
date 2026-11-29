@@ -112,7 +112,7 @@ RMSE per season:
 
 **Reading:**
 - The refined in-season model is the best projection on every pooled metric. Its improvement over the pre-refinement model is about $1.5\sigma$ over three seasons and $2.3\sigma$ over the last two.
-- On the two seasons with a published benchmark, it beats Luszczyszyn's projection by about 1.2 points of RMSE (9.49 vs 10.68) and 0.07 in playoff log-loss.
+- On the two seasons with a published benchmark, it beats Luszczyszyn's projection by 1.2 points of RMSE (9.49 vs 10.68) and 0.07 in playoff log-loss. Paired over the 64 team-seasons: ΔMSE $=+24.0\pm9.6$ ($z\approx2.5$), Δlog-loss $=+0.069\pm0.033$ ($z\approx2.1$).
 - **Caution:** the pooled calibration slope rose to about 1.2, meaning the projected gaps between teams are now slightly too narrow. This is driven by 2023-24, whose ratings were fitted on only two seasons; the slope is 1.04–1.06 on 2024–2025.
 
 ## Current season
