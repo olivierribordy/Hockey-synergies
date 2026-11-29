@@ -19,7 +19,7 @@ from scipy.stats import skellam
 
 from . import config, penalties
 from .evaluate import league_stats, starters
-from .finishing import L_FIN, L_FIN_G, fit_fin_years
+from .finishing import L_FIN, L_FIN_G_FX, fit_fin_years
 from .fm import fit_ll_fm, synergy
 from .meta import season_scores
 from .rapm import L0, L1, fit_ll, forecast_effects, forecast_effects_prior, forecast_vals, player_part
@@ -117,7 +117,7 @@ def inputs_final(S, mfit, ppfit, finfit, penfit=None, pos=None):
                 pen=None if penfit is None else penalties.rate_inputs(penfit["fits"], S, "current"), pos=pos)
 
 
-def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None, L_FIN_G=L_FIN_G):
+def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None, L_FIN_G=L_FIN_G_FX):
     """Inputs fitted on seasons < S only and forecast to S (backtests): 5v5 (log link, + chemistry),
     PP/PK with that origin's 5v5 prior, finishing / goalies, and (if pos is given) penalty rates.
     info (meta.player_info): age drift and rookie prior in the 5v5 model and its forecast.
@@ -145,7 +145,7 @@ def _forecast5(eff5, S, info):
 
 
 def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None,
-                    L_FIN_G=L_FIN_G):
+                    L_FIN_G=L_FIN_G_FX):
     """Inputs refitted on seasons < S PLUS the games of season S with ID <= upto (projections at a cutoff).
 
     Players with games in S before the cutoff get their (smoothed) season-S effect; the others get the

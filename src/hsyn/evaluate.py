@@ -10,7 +10,7 @@ import statsmodels.api as sm
 from scipy.special import logit
 from scipy.stats import skellam
 
-from .finishing import L_FIN, L_FIN_G, fit_fin_years
+from .finishing import L_FIN, L_FIN_G_FX, fit_fin_years
 from .fm import fit_ll_fm, synergy
 from .meta import game_teams, season_scores
 from .rapm import L0, L1, fit_ll, fit_ps, forecast_effects, forecast_vals, player_part, residuals
@@ -276,7 +276,7 @@ def expected_pp_minutes(S, pos, m, L_PEN=None, T_league=None):
     return out
 
 
-def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None, L_FIN_G=L_FIN_G):
+def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None, L_FIN_G=L_FIN_G_FX):
     """v2: home-win probabilities of season S under v1, v1+pp, v1+fg and v2 (all models fitted on seasons < S).
 
     s : shot table with goalies (finishing.shots_with_goalies). Oracle lineups (actual units and starters).

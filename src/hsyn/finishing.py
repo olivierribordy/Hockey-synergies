@@ -14,7 +14,8 @@ from .rows import diff_matrix, read_stints
 
 FS = config.FIRST_SEASON
 L_FIN = (10, 100)            # shooters (lam0, lam1), chosen by CV
-L_FIN_G = (100, 30)          # goalies (lam0, lam1), chosen by CV (cv_goalies, Nov. 2026)
+L_FIN_G = (100, 30)          # goalies, DESCRIPTIVE (current-season value), in-season CV (cv_goalies)
+L_FIN_G_FX = (300, 10000)    # goalies, PREDICTIVE (forecasts / projections), rolling CV (cv_goalies_forecast)
 
 
 def shots_with_goalies(years):
@@ -157,7 +158,7 @@ def split_half_reliability(s, fit, fin, min_shots=100):
     return r12, 2 * r12 / (1 + r12)
 
 
-def fit_fin_years(s, years, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G[0], l1g=L_FIN_G[1]):
+def fit_fin_years(s, years, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G_FX[0], l1g=L_FIN_G_FX[1]):
     """Finishing/goalie model fitted on `years` only -> (shooter keys, phi, goalie keys, gamma)."""
     ss = s[s.season.isin(years).values].reset_index(drop=True)
     X, ks, kg = design_fin(ss)
@@ -165,7 +166,7 @@ def fit_fin_years(s, years, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G[0], l1g=L_FIN_
     return ks, b[:len(ks)], kg, b[len(ks):]
 
 
-def forecast_fin(s, season, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G[0], l1g=L_FIN_G[1]):
+def forecast_fin(s, season, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G_FX[0], l1g=L_FIN_G_FX[1]):
     """phi and gamma forecast to `season` from fits on all earlier seasons present in s -> (phi, gam) by player."""
     ks, phv, kg, gav = fit_fin_years(s, list(range(FS, season)), l0, l1, l0g, l1g)
     return forecast_vals(ks, phv, season, l0, l1), forecast_vals(kg, gav, season, l0g, l1g)
