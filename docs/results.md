@@ -115,6 +115,30 @@ RMSE per season:
 - On the two seasons with a published benchmark, it beats Luszczyszyn's projection by 1.2 points of RMSE (9.49 vs 10.68) and 0.07 in playoff log-loss. Paired over the 64 team-seasons: ΔMSE $=+24.0\pm9.6$ ($z\approx2.5$), Δlog-loss $=+0.069\pm0.033$ ($z\approx2.1$).
 - **Caution:** the pooled calibration slope rose to about 1.2, meaning the projected gaps between teams are now slightly too narrow. This is driven by 2023-24, whose ratings were fitted on only two seasons; the slope is 1.04–1.06 on 2024–2025.
 
+## Final model (fitted Nov. 29, 2026, seasons 2021-22 to 2026-27)
+
+Estimates:
+- Prior: $\theta_{\text{off}}=(-0.0017,-0.0012)$, $m_{\text{off}}=-0.029$; $\theta_{\text{dfn}}=(-0.0001,-0.0007)$, $m_{\text{dfn}}=-0.019$.
+- PP: $\kappa_o=0.797$, $\kappa_d=0.540$.
+- Penalties: $v=0.161$.
+
+Top 10 in 2026-27 after 20–27 games: goals above average, cumulative, centred by position, all components (`value.pace_board`, column `ctx5+all_nr`).
+
+| Player | Team | Pos | 5v5 (ctx) | PP | Finishing | Penalties | Total |
+|---|---|---|---|---|---|---|---|
+| Connor McDavid | EDM | F | 4.50 | 2.38 | 0.59 | 1.25 | 8.20 |
+| Leon Draisaitl | EDM | F | 2.75 | 1.55 | 4.42 | 0.04 | 8.06 |
+| Matthew Schaefer | NYI | D | 4.11 | 0.86 | 1.43 | 0.83 | 7.10 |
+| Nikita Kucherov | TBL | F | 3.03 | 2.20 | 1.78 | 0.32 | 6.70 |
+| Adam Fox | NYR | D | 4.26 | 1.93 | 0.16 | 0.20 | 6.59 |
+| Quinn Hughes | MIN | D | 3.67 | 1.73 | 0.30 | 0.82 | 6.41 |
+| Kirill Kaprizov | MIN | F | 2.85 | 1.42 | 2.34 | 0.40 | 6.30 |
+| Lane Hutson | MTL | D | 4.35 | 1.01 | 0.02 | 0.51 | 5.77 |
+| Jason Robertson | DAL | F | 2.99 | 1.54 | 1.37 | 0.21 | 5.48 |
+| Auston Matthews | TOR | F | 3.90 | 1.61 | 0.16 | 0.38 | 5.38 |
+
+The McDavid–Draisaitl gap (0.14 goal) is well within the uncertainty: for the 5v5 component alone, the SE of their difference is about 4 xG. McDavid leads on creation, PP and penalties; Draisaitl on finishing.
+
 ## Current season
 
 Projections of 2026-27 made on 2026-11-27, with this model and Luszczyszyn's playoff odds for the same day, are frozen locally (`benchmarks/` in the data folder). They will be scored at the end of the season.
