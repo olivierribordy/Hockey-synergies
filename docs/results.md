@@ -115,6 +115,24 @@ RMSE per season:
 - On the two seasons with a published benchmark, it beats Luszczyszyn's projection by 1.2 points of RMSE (9.49 vs 10.68) and 0.07 in playoff log-loss. Paired over the 64 team-seasons: ΔMSE $=+24.0\pm9.6$ ($z\approx2.5$), Δlog-loss $=+0.069\pm0.033$ ($z\approx2.1$).
 - **Caution:** the pooled calibration slope rose to about 1.2, meaning the projected gaps between teams are now slightly too narrow. This is driven by 2023-24, whose ratings were fitted on only two seasons; the slope is 1.04–1.06 on 2024–2025.
 
+## Chemistry: spectral test with a calibrated null (Nov. 29, 2026)
+
+**Calibration issue.** The original test computed the pair matrix $M$ from residuals of the strongly shrunk rating fit. Those residuals keep the shrunk part of each player's true effect. That part is player-aligned, and it inflates the extremes of $M$, which the wild bootstrap does not reproduce. On synthetic data without chemistry, observed vs null (top eigenvalue) gives 48,087 vs 33,990 at $(10^4, 3\cdot10^5)$, but 27,910 vs 27,687 at $(300, 3000)$. `fm.spectral_test_sides` uses the weak penalty.
+
+**Results, 2021–2026, 5 bootstrap draws:**
+
+| Side | Chemistry offset | Top eigenvalue vs null | $z$ | Bottom vs null | $z$ |
+|---|---|---|---|---|---|
+| Offence | none | 85,492 vs 62,892 ± 2,776 | **+8.1** | — | — |
+| Offence | final FM | 67,392 vs 62,760 ± 2,850 | +1.6 | −78,703 vs −64,323 ± 6,737 | −2.1 (single outlier) |
+| Defence | final FM | 66,564 vs 61,812 ± 3,314 | +1.4 | −63,338 vs −61,728 ± 3,547 | −0.5 |
+
+**Reading:**
+- Offensive chemistry survives the calibrated null clearly.
+- Its leading directions are localized, with $n_{\text{eff}}$ of 9–14 players: Keller–Schmaltz (ARI/UTA), Marner–Matthews (TOR), Svechnikov–Aho (CAR).
+- The FM term absorbs it.
+- No defensive chemistry is detectable: the directions are diffuse ($n_{\text{eff}}$ 17–25) and grouped by team. The model stays offensive-only.
+
 ## Final model (fitted Nov. 29, 2026, seasons 2021-22 to 2026-27)
 
 Estimates:
