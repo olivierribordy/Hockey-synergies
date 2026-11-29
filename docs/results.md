@@ -80,6 +80,41 @@ Each refinement was kept only if an out-of-sample test supported it.
 
 **Passing (tested, rejected).** A playmaker's "setup" effect, meaning teammates finishing above their own $\varphi$ while he is on ice, has no split-half persistence (correlation 0.01 on average over 2021–25). So there is no passing component to add beyond on-ice xG.
 
+## Checkpoint: standings backtest with every refinement (Nov. 29, 2026)
+
+Same cutoffs as above (2023-11-27, 2024-11-25, 2025-11-22).
+- **Before**: variant A of the previous table.
+- **Origin**: ratings from seasons < S, with every refinement (age drift, rookie prior, predictive goalie shrinkage, penalties, shrunk OT rate).
+- **In-season**: the same, refitted with the season's games up to the cutoff.
+
+| 96 team-seasons (2023–2025) | RMSE (pts) | Playoff log-loss | Slope | ΔMSE vs before |
+|---|---|---|---|---|
+| Before | 9.67 | 0.459 | 1.04 | — |
+| Origin | 9.51 | 0.442 | 1.19 | +3.0 ± 5.1 |
+| **In-season** | **9.12** | **0.436** | 1.21 | **+10.2 ± 6.8** |
+| Points pace, regressed | 10.38 | 0.501 | 1.17 | −14.4 ± 13.9 |
+
+| 64 team-seasons (2024–2025) | RMSE (pts) | Playoff log-loss | Slope | ΔMSE vs before |
+|---|---|---|---|---|
+| Before | 10.42 | 0.535 | 0.94 | — |
+| Origin | 10.08 | 0.517 | 1.04 | +6.8 ± 5.6 |
+| **In-season** | **9.49** | **0.495** | 1.06 | **+18.5 ± 8.1** |
+| Points pace, regressed | 10.17 | 0.553 | 1.05 | +5.1 ± 14.3 |
+| Luszczyszyn (The Athletic) | 10.68 | 0.564 | 0.76 | −5.5 ± 10.2 |
+
+RMSE per season:
+
+| Season | Before | Origin | In-season | Luszczyszyn | Regressed pace |
+|---|---|---|---|---|---|
+| 2023-24 | 7.95 | 8.23 | 8.34 | — | 10.79 |
+| 2024-25 | 10.82 | 10.88 | 10.03 | 10.33 | 10.01 |
+| 2025-26 | 10.00 | 9.22 | 8.91 | 11.01 | 10.33 |
+
+**Reading:**
+- The refined in-season model is the best projection on every pooled metric. Its improvement over the pre-refinement model is about $1.5\sigma$ over three seasons and $2.3\sigma$ over the last two.
+- On the two seasons with a published benchmark, it beats Luszczyszyn's projection by about 1.2 points of RMSE (9.49 vs 10.68) and 0.07 in playoff log-loss.
+- **Caution:** the pooled calibration slope rose to about 1.2, meaning the projected gaps between teams are now slightly too narrow. This is driven by 2023-24, whose ratings were fitted on only two seasons; the slope is 1.04–1.06 on 2024–2025.
+
 ## Current season
 
 Projections of 2026-27 made on 2026-11-27, with this model and Luszczyszyn's playoff odds for the same day, are frozen locally (`benchmarks/` in the data folder). They will be scored at the end of the season.
