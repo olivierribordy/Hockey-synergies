@@ -169,3 +169,23 @@ def forecast_fin(s, season, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G[0], l1g=L_FIN_
     """phi and gamma forecast to `season` from fits on all earlier seasons present in s -> (phi, gam) by player."""
     ks, phv, kg, gav = fit_fin_years(s, list(range(FS, season)), l0, l1, l0g, l1g)
     return forecast_vals(ks, phv, season, l0, l1), forecast_vals(kg, gav, season, l0g, l1g)
+
+
+def cv_goalies_forecast(s, l0gs, l1gs, origins=(2023, 2024, 2025), l0=L_FIN[0], l1=L_FIN[1]):
+    """Rolling-origin CV of the goalie penalty for FORECASTING: for each origin S, fit on seasons < S, forecast
+    phi and gamma to S (rho_g of each penalty), and score the log-loss per shot of season S.
+    Returns the mean log-loss per shot over all origins (grid l0gs x l1gs)."""
+    err, n = pd.DataFrame(0.0, index=l0gs, columns=l1gs), 0
+    for S in origins:
+        te = s[s.season == S]
+        off, y = offset(te), te.goal.values.astype(float)
+        for a in l0gs:
+            for c in l1gs:
+                ks, phv, kg, gav = fit_fin_years(s, list(range(FS, S)), l0, l1, a, c)
+                ph = forecast_vals(ks, phv, S, l0, l1).reindex(te.shooter.values).fillna(0).values
+                ga = forecast_vals(kg, gav, S, a, c).reindex(te.goalie.values).fillna(0).values
+                pr = np.clip(expit(off + ph - ga), 1e-9, 1 - 1e-9)
+                err.loc[a, c] -= np.sum(y * np.log(pr) + (1 - y) * np.log(1 - pr))
+        n += len(te)
+        print(f"origin {S} done")
+    return err / n
