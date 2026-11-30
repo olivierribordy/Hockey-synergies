@@ -203,3 +203,69 @@ def spectral_test_sides(years, mfit, info=None, n_boot=5, k=6, seed=0, l0=300.0,
         if verbose:
             print(f"null draw {b}: " + "  ".join(f"{s_} top {sp_b[s_][0][0]:.1f} bottom {sp_b[s_][1][0]:.1f}" for s_ in sp_b))
     return dict(obs=obs, null=null, M=M, players={s_: v[1] for s_, v in inc.items()})
+
+
+def _wcorr(x, y, w):
+    mx, my = np.average(x, weights=w), np.average(y, weights=w)
+    return np.average((x - mx) * (y - my), weights=w) / np.sqrt(np.average((x - mx) ** 2, weights=w)
+                                                                 * np.average((y - my) ** 2, weights=w))
+
+
+def _weak_residuals(r, l0, l1):
+    """Residuals Y - mu of a weakly penalized log-link fit (player-season effects, no chemistry) on rows r."""
+    X, keys, cc = design_ps(r)
+    Q, nC = len(keys), len(cc)
+    e, Y, ic = r.dur.values / 3600, r.y.values, 2 * Q
+    mu0 = Y.sum() / e.sum()
+    P = (mu0 / 3600) * penalty(Q, nC, diff_matrix(keys), l0, l1)
+    beta0 = np.zeros(X.shape[1])
+    beta0[ic] = np.log(mu0)
+    beta = _irls_offset(X, Y, e, P, 0.0, beta0, n_iter=20)
+    return Y - e * np.exp(X @ beta)
+
+
+def pair_persistence(years, l0=300.0, l1=3000.0, min_half=60.0, min_season=150.0):
+    """Persistence of offensive pair chemistry within and across seasons.
+
+    Residuals of weakly penalized log-link fits WITHOUT chemistry, fitted separately on each set being compared
+    (each half-season, each season), so that the player effects of one side cannot absorb the other side.
+    For each pair of attackers, x_ij = (sum of residual xG over shared stints) / (shared hours).
+    Correlations across pairs (weighted by the harmonic mean of shared TOI):
+      r_in[s]       even vs odd games of season s (pairs with >= min_half shared minutes in each half),
+      r_across[s]   season s vs s+1 (pairs with >= min_season shared minutes in each),
+    and rho = r_across / sqrt(R_s R_s+1) with R = 2 r_in / (1 + r_in): persistence of the pair effect itself
+    from one season to the next (1: stable, 0: fully fading).
+    """
+    r_all = load_ev2(years, "xg")
+    players = np.unique(np.concatenate(r_all.off.values))
+    pid = {p: j for j, p in enumerate(players)}
+
+    def pairs(r):
+        res = _weak_residuals(r.reset_index(drop=True), l0, l1)
+        B = player_block(r.off, pid, len(players), 0, 1.0)[:, :len(players)].tocsr()
+        E, T = pair_MB(B, res).tocoo(), pair_MB(B, r.dur.values / 3600).tocsr()
+        k = E.row < E.col
+        i, j = E.row[k], E.col[k]
+        t = np.asarray(T[i, j]).ravel()
+        return pd.DataFrame(dict(i=i, j=j, x=E.data[k] / np.maximum(t, 1e-9), t=t)).set_index(["i", "j"])
+
+    rows, full = [], {}
+    for s in sorted(r_all.season.unique()):
+        rs = r_all[r_all.season == s]
+        a, b = pairs(rs[rs.game % 2 == 0]), pairs(rs[rs.game % 2 == 1])
+        j = a.join(b, lsuffix="0", rsuffix="1", how="inner")
+        j = j[(j.t0 >= min_half / 60) & (j.t1 >= min_half / 60)]
+        w = 2 / (1 / j.t0 + 1 / j.t1)
+        rows.append(dict(season=s, r_in=_wcorr(j.x0.values, j.x1.values, w.values) if len(j) > 10 else np.nan,
+                         n_in=len(j)))
+        full[s] = pairs(rs)
+    out = pd.DataFrame(rows).set_index("season")
+    out["R"] = 2 * out.r_in / (1 + out.r_in)
+    for s in out.index[:-1]:
+        j = full[s].join(full[s + 1], lsuffix="0", rsuffix="1", how="inner")
+        j = j[(j.t0 >= min_season / 60) & (j.t1 >= min_season / 60)]
+        w = 2 / (1 / j.t0 + 1 / j.t1)
+        out.loc[s, "r_across"] = _wcorr(j.x0.values, j.x1.values, w.values) if len(j) > 10 else np.nan
+        out.loc[s, "n_across"] = len(j)
+        out.loc[s, "rho"] = out.loc[s, "r_across"] / np.sqrt(out.loc[s, "R"] * out.loc[s + 1, "R"])
+    return out

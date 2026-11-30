@@ -178,3 +178,12 @@ def test_qoc(data):
     q = value.qoc(2023, m, k=2)
     assert {"qoc_att", "qoc_def", "qot_att", "qot_def", "raw_bias_ga"} <= set(q.columns)
     assert np.isfinite(q[["qoc_att", "qoc_def"]].values).all() and q.qoc_att.std() > 0
+
+
+@pytest.mark.parametrize("fade, lo, hi", [(1.0, 0.7, 1.3), (0.0, -0.3, 0.3)])
+def test_pair_persistence_detects_fading(tmp_path, fade, lo, hi):
+    make(tmp_path, n_games=120, chem=0.35, fade=fade)
+    hsyn.set_data_dir(tmp_path)
+    out = fm.pair_persistence(YRS, min_half=10, min_season=20)
+    assert (out.r_in > 0.3).all()
+    assert lo < out.rho.dropna().mean() < hi
