@@ -113,8 +113,8 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
         s_trade = s_obs + [s_dep(after) - s_dep(before)],
     so only the change in deployment counts, not the level gap between the stylized and actual deployment.
     `dressed` = {team: set of skaters} imposes dressing decisions; `unavailable` = {team: [ids]} (injuries).
-    mode='optimal': after the coach redeployment, lines / pairs / units are re-optimized (deploy.optimize) --
-    the trade's value if the coach deployed the new roster as well as the model can.
+    mode='optimal': both rosters (before and after) are deployed optimally (deploy.optimize) -- the trade's value
+    if the team were deployed as well as the model can, net of the coaching gap (which would otherwise count).
 
     Returns dict(model, teams = rating changes, deployments = {team: (before, after)}, sim if st0 / fut)."""
     use = deploy.usage(base, pos) if use is None else use
@@ -125,9 +125,11 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
         after = deploy.redeploy(base, T, pos, mv.get("out", ()), mv.get("in", ()),
                                 dressed=(dressed or {}).get(T), use=use, before=before, limits=limits,
                                 unavailable=(unavailable or {}).get(T, ()))
-        if mode == "optimal":
+        if mode == "optimal":                                        # optimal before AND after: the trade's
             after = deploy.optimize(base, after, pos, use, limits, keep_composition, n_restarts, seed,
-                                    dep_ref=before, br=br)[0]
+                                    dep_ref=before, br=br)[0]        # value net of the coaching gap
+            before = deploy.optimize(base, before, pos, use, limits, keep_composition, n_restarts, seed,
+                                     dep_ref=before, br=br)[0]
         sb, sa = deploy.strengths(br, before), deploy.strengths(br, after)
         st = {}
         for k in KEYS:
