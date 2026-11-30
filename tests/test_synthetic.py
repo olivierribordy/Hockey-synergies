@@ -187,3 +187,34 @@ def test_pair_persistence_detects_fading(tmp_path, fade, lo, hi):
     out = fm.pair_persistence(YRS, min_half=10, min_season=20)
     assert (out.r_in > 0.3).all()
     assert lo < out.rho.dropna().mean() < hi
+
+
+def test_trade_counterfactual(data):
+    from hsyn import trade
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    pp = special.fit_pp(YRS, m["eff"])
+    inp = project.inputs_final(2023, m, pp, ff)
+    base = project.TeamModel(2023, inp, meta.season_scores(2023), s)
+    assert (trade.counterfactual(base, {}, s).rating() - base.rating()).abs().max().max() == 0
+    r, eff = base.r, inp["eff"]
+    at, dt = base._att_def(r)
+    t1 = [int(p) for p in np.unique(np.concatenate(r.off[at == "T1"].values))]
+    t0 = [int(p) for p in np.unique(np.concatenate(r.off[at == "T0"].values))]
+    y = min(t1, key=lambda p: eff.off.get(p, 0))
+    x = max(t0, key=lambda p: eff.off.get(p, 0))
+    dec = trade.decompose_5v5(base, "T1", y, x)
+    # exact: offence terms sum to the direct change of mu e^{x} over T1's recent attacking time
+    rec = base._is_recent(at, r.game.values) & (at == "T1")
+    w = r.dur.values * rec
+    mu = np.where(r.home.values == 1, base.ls["mu"][1], base.ls["mu"][0])
+    xb = rapm.player_part(r, eff) + fm.synergy(r, inp["U"], np.ones(2))
+    rs = r.assign(off=[np.array([x if p == y else p for p in a], dtype=np.int64) if t == "T1" else a
+                       for a, t in zip(r.off, at)])
+    xa = rapm.player_part(rs, eff) + fm.synergy(rs, inp["U"], np.ones(2))
+    direct = (w @ (mu * (np.exp(xa) - np.exp(xb)))) / w.sum() * base.ls["T5"] / 60
+    assert np.isclose(dec[["off_individual", "off_amplification", "off_chemistry"]].sum(), direct, rtol=1e-6)
+    out = trade.impact(base, {"T1": {y: x}}, s)
+    assert out["teams"].loc["T1", "d_GD_per_game"] > 0

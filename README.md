@@ -91,6 +91,7 @@ The `tag` labels the data version (date of the last xG refit). Change it only wh
 | `value` | `contributions`, `leaderboard`, `season_board`, `pace_board` (iso / ctx / amp), `qoc` (quality of competition / teammates), `unexplained_persistence` |
 | `evaluate` | `Harness` (rolling origins), `backtest_games` (v1), `backtest_v2` (+ `v2+pen`), `summarize`, `calibration` |
 | `project` | `TeamModel`, `simulate`, `project_current`, `inputs_final` / `_origin` / `_inseason`, `backtest_standings` |
+| `trade` | Counterfactual deployments: `counterfactual`, `impact` (team ratings, standings, playoff odds), `decompose_5v5` (individual / amplification / chemistry) |
 | `cache`, `workflow` | Disk cache of fits; `final_model` loader |
 
 A game-ID cutoff `upto` is accepted by the loaders and the fits, so that in-season backtests never see games after their cutoff.

@@ -187,18 +187,47 @@ class TeamModel:
     (DataFrame indexed by game ID with home, away, hs, as_; typically meta.season_scores, cut at a date).
     s: shot table (season, strength, shooter, game) for the shot-rate weights of finishing."""
 
-    def __init__(self, S, inp, played, s, n_recent=15):
+    def __init__(self, S, inp, played, s, n_recent=15, swaps=None, ref=None, rows=None):
+        """swaps: {team: {old player: new player}} -- counterfactual deployment where the new player takes the old
+        one's place (ice time, linemates, PP / PK units, starts if goalies) in that team's games.
+        ref: a TeamModel of the same season whose league centring and calibration are reused (so that the
+        counterfactual is compared on the same scale). rows: (r, rp) already loaded, to avoid reloading."""
         self.S, self.inp, self.played = S, inp, played.sort_index()
+        self.swaps, self.ref = swaps or {}, ref
+        self.n_recent = n_recent
         g = set(self.played.index)
         self.teams = sorted(set(self.played.home) | set(self.played.away))
         self.recent = {t: set(self.played.index[(self.played.home == t) | (self.played.away == t)][-n_recent:])
                        for t in self.teams}
-        r = load_ev2([S], "xg")
-        rp = load_pp([S])
-        self.r, self.rp = r[r.game.isin(g)].reset_index(drop=True), rp[rp.game.isin(g)].reset_index(drop=True)
+        if rows is None:
+            r = load_ev2([S], "xg")
+            rp = load_pp([S])
+            rows = (r[r.game.isin(g)].reset_index(drop=True), rp[rp.game.isin(g)].reset_index(drop=True))
+        self.r, self.rp = (self._swap_rows(x) for x in rows)
+        self._cen = {}
         self._strengths(s)
         self._penalties()
         self._constants()
+
+    def _center(self, key, ser, log=True):
+        """League centring (log scale: subtract the mean; ratio scale: divide by it), with the reference's means."""
+        m = self.ref._cen[key] if self.ref is not None else ser.mean()
+        self._cen[key] = m
+        return ser - m if log else ser / m
+
+    def _swap_rows(self, rr):
+        """Apply self.swaps to the off / dfn lists of the rows where the team attacks / defends."""
+        if not self.swaps:
+            return rr
+        rr = rr.copy()
+        at, dt = self._att_def(rr)
+        for col, team in (("off", at), ("dfn", dt)):
+            vals = rr[col].values.copy()
+            for T, m in self.swaps.items():
+                for i in np.where(team == T)[0]:
+                    vals[i] = np.array([m.get(int(p), p) for p in vals[i]], dtype=np.int64)
+            rr[col] = vals
+        return rr
 
     def _is_recent(self, ta, ga):
         return np.fromiter((g in self.recent.get(t, ()) for t, g in zip(ta, ga)), bool, len(ga))
@@ -214,7 +243,7 @@ class TeamModel:
         off_r, d_r = np.asarray(off_r), np.asarray(d_r)
         O = np.log(pd.Series(w[ma] * np.exp(off_r[ma])).groupby(at[ma]).sum() / pd.Series(w[ma]).groupby(at[ma]).sum())
         D = -np.log(pd.Series(w[md] * np.exp(-d_r[md])).groupby(dt[md]).sum() / pd.Series(w[md]).groupby(dt[md]).sum())
-        return O - O.mean(), D - D.mean()
+        return O, D
 
     def _strengths(self, s):
         inp, r, rp = self.inp, self.r, self.rp
@@ -223,12 +252,14 @@ class TeamModel:
         if inp.get("U") is not None:
             off5 = off5 + synergy(r, inp["U"], np.ones(inp.get("k", 4)))
         d5 = -player_part(r, pd.DataFrame(dict(off=0.0, dfn=eff.dfn)))
-        self.O5, self.D5 = self._od(r, off5, d5)
+        O5, D5 = self._od(r, off5, d5)
+        self.O5, self.D5 = self._center("O5", O5), self._center("D5", D5)
         tot_o = (inp["k_o"] * eff.off).add(inp["dev_o"], fill_value=0)
         tot_d = (inp["k_d"] * eff.dfn).add(inp["dev_d"], fill_value=0)
         offp = player_part(rp, pd.DataFrame(dict(off=tot_o, dfn=0.0)).fillna(0))
         dp = -player_part(rp, pd.DataFrame(dict(off=0.0, dfn=tot_d)).fillna(0))
-        self.OP, self.DP = self._od(rp, offp, dp)
+        OP, DP = self._od(rp, offp, dp)
+        self.OP, self.DP = self._center("OP", OP), self._center("DP", DP)
 
         # finishing: e^phi over recent attacking 5v5 stints, weighted by TOI x shot rate (games played only)
         toi = (pd.DataFrame(dict(player=r.off, t=r.dur)).explode("player").astype({"player": np.int64})
@@ -244,7 +275,7 @@ class TeamModel:
         w = (r.dur.values[rows] * srate.reindex(pl).fillna(mrate).values)[m]
         F = (pd.Series(w * np.exp(inp["phi"].reindex(pl[m]).fillna(0).values)).groupby(at_r[m]).sum()
              / pd.Series(w).groupby(at_r[m]).sum())
-        self.F = F / F.mean()
+        self.F = self._center("F", F, log=False)
 
         # goalies: mixture over recent starts
         stt = starters(self.S)
@@ -252,9 +283,12 @@ class TeamModel:
                                           g=stt[1].values)),
                         pd.DataFrame(dict(team=self.played.away.reindex(stt[0].index).values, game=stt[0].index,
                                           g=stt[0].values))], ignore_index=True)
-        gs = gs[[gm in self.recent.get(t, ()) for t, gm in zip(gs.team, gs.game)]]
+        gs = gs[[gm in self.recent.get(t, ()) for t, gm in zip(gs.team, gs.game)]].copy()
+        for T, m in self.swaps.items():
+            k = (gs.team == T).values
+            gs.loc[k, "g"] = [m.get(int(p), p) for p in gs.g.values[k]]
         G = gs.assign(f=np.exp(-gs.g.map(inp["gam"]).fillna(0))).groupby("team").f.mean()
-        self.G = G / G.mean()
+        self.G = self._center("G", G, log=False)
 
     def _penalties(self):
         """Expected weighted penalties drawn / taken per game by each team (recent deployment, pre-game TOI)."""
@@ -268,7 +302,10 @@ class TeamModel:
                        for c_, h in (("H", 1), ("A", 0))]).explode("player").dropna(subset=["player"])
         e = e.astype({"player": np.int64}).groupby(["game", "player", "home"]).dur.sum().div(3600).reset_index()
         e["team"] = np.where(e.home == 1, e.game.map(self.played.home), e.game.map(self.played.away))
-        e = e[[g in self.recent.get(t, ()) for t, g in zip(e.team, e.game)]]
+        e = e[[g in self.recent.get(t, ()) for t, g in zip(e.team, e.game)]].copy()
+        for T, m in self.swaps.items():
+            k = (e.team == T).values
+            e.loc[k, "player"] = [m.get(int(p), p) for p in e.player.values[k]]
         p_ = e.player.map(pos)
         e = e[p_.isin(["F", "D"]).values]
         isD = (e.player.map(pos) == "D").values
@@ -277,16 +314,23 @@ class TeamModel:
             r = pen[kind]
             lam = np.exp(r["c0"] + r["cD"] * isD + r["delta"].reindex(e.player.values).fillna(0).values)
             setattr(self, attr, pd.Series(e.dur.values * lam).groupby(e.team.values).sum() / ng)
+        self._cen["PD"] = self.ref._cen["PD"] if self.ref is not None else self.PD.mean()
+        self._cen["PT"] = self.ref._cen["PT"] if self.ref is not None else self.PT.mean()
 
     def T_PP_of(self, h, a):
         """PP minutes of h against a: m * (drawn by h + taken by a) / 2, rescaled to the league mean."""
         if self.PD is None:
             return self.T_PP
-        n = 0.5 * (self.PD.get(h, self.PD.mean()) + self.PT.get(a, self.PT.mean()))
-        return self.T_PP * n / (0.5 * (self.PD.mean() + self.PT.mean()))
+        mD, mT = self._cen["PD"], self._cen["PT"]
+        n = 0.5 * (self.PD.get(h, mD) + self.PT.get(a, mT))
+        return self.T_PP * n / (0.5 * (mD + mT))
 
     def _constants(self):
-        """League constants from the played games, and the level calibration c."""
+        """League constants from the played games, and the level calibration c (copied from ref if given)."""
+        if self.ref is not None:
+            for k in ("ls", "base_pp", "T_PP", "other", "c"):
+                setattr(self, k, getattr(self.ref, k))
+            return
         self.ls = ls = league_stats(self.S, self.played.index)
         rp = self.rp
         self.base_pp = 3600 * rp.y.sum() / rp.dur.sum()
@@ -321,8 +365,8 @@ class TeamModel:
             h1, a1 = self.lam(t, avg)
             h2, a2 = self.lam(avg, t)
             rows[t] = dict(O5=self.O5.get(t, 0), D5=self.D5.get(t, 0), OPP=self.OP.get(t, 0), DPK=self.DP.get(t, 0),
-                           PEN_D=np.nan if self.PD is None else self.PD.get(t) / self.PD.mean(),
-                           PEN_T=np.nan if self.PT is None else self.PT.get(t) / self.PT.mean(),
+                           PEN_D=np.nan if self.PD is None else self.PD.get(t) / self._cen["PD"],
+                           PEN_T=np.nan if self.PT is None else self.PT.get(t) / self._cen["PT"],
                            F=self.F.get(t, 1), G=self.G.get(t, 1), GD_per_game=0.5 * ((h1 - a1) + (a2 - h2)))
         return pd.DataFrame(rows).T
 
