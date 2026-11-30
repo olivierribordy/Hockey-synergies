@@ -104,7 +104,8 @@ def impact(base, swaps, s, st0=None, fut=None, NS=10_000, seed=0, tau=None):
 KEYS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
 
 
-def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=None, dressed=None, use=None):
+def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=None, dressed=None, use=None,
+                 limits=None):
     """Effect of roster changes `moves` = {team: dict(out=[ids], in=[ids])} (any numbers, any positions).
 
     Each team is redeployed in coach mode (deploy.redeploy: dressing to 12F / 6D, rank cascade into lines,
@@ -120,7 +121,7 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
     for T, mv in moves.items():
         before = deploy.from_recent(base, T, pos)
         after = deploy.redeploy(base, T, pos, mv.get("out", ()), mv.get("in", ()),
-                                dressed=(dressed or {}).get(T), use=use, before=before)
+                                dressed=(dressed or {}).get(T), use=use, before=before, limits=limits)
         sb, sa = deploy.strengths(br, before), deploy.strengths(br, after)
         st = {}
         for k in KEYS:

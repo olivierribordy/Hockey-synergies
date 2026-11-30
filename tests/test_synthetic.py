@@ -292,3 +292,22 @@ def test_roster_trade(data):
         assert [len(l) for l in a.lines] == [3] * 4 and [len(p) for p in a.pairs] == [2] * 3
         assert len(a.skaters()) == 18
     assert dd2 in r["deployments"]["T1"][1].skaters() and f1 in r["deployments"]["T2"][1].skaters()
+
+
+def test_toi_limits_and_ceiling(data):
+    from hsyn import deploy, penalties, trade
+    pos = meta.positions(YRS)
+    L = deploy.toi_limits(YRS, pos)
+    assert len(L["changes"]) > 0 and np.isfinite(L["delta"]["F"]) and np.isfinite(L["delta"]["D"])
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    inp = project.inputs_final(2023, m, special.fit_pp(YRS, m["eff"]), ff, penalties.fit_all(YRS, pos), pos)
+    base = project.TeamModel(2023, inp, meta.season_scores(2023), s)
+    use = deploy.usage(base, pos)
+    f2 = deploy.from_recent(base, "T2", pos).lines[0][0]
+    tight = dict(delta={"F": 0.0, "D": 0.0}, tmax={"F": 99.0, "D": 99.0})
+    b, a = trade.roster_trade(base, {"T1": {"in": [f2]}}, pos, use=use, limits=tight)["deployments"]["T1"]
+    t = a.toi5(base.ls["T5"]).get(f2, 0) + sum(sh * base.T_PP for u, sh in zip(a.pp + a.pk, list(a.pp_share) + list(a.pk_share)) if f2 in u)
+    assert t <= use.ev[f2] + use.pp[f2] + use.pk[f2] + 1e-9 or f2 not in {i for u in a.pp + a.pk for i in u}

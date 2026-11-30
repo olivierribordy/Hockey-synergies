@@ -20,6 +20,8 @@ import pandas as pd
 
 from .fm import synergy
 from .rapm import player_part
+from .rows import read_stints
+from . import meta
 
 
 @dataclass
@@ -350,7 +352,58 @@ def usage(base, pos):
     for k in ("ev", "pp", "pk"):
         t[k] = t.get(k, 0.0) / t.gp / 60 / (2 if k == "ev" else 1)    # 5v5 rows count each shift twice (O and D)
         t[k + "_rel"] = t[k] / t.groupby(["team", "pos"])[k].transform("mean")
+    a = _toi_all([base.S], {g: (h, a_) for g, h, a_ in zip(base.played.index, base.played.home, base.played.away)})
+    a = a[[g in base.recent.get(T, ()) for T, g in zip(a.team, a.game)]]
+    a = a.groupby(["player", "team"]).toi.mean().mul(60)
+    t["all"] = [a.get((i, T), np.nan) for i, T in zip(t.index, t.team)]
+    t["all"] = t["all"].fillna(t.ev + t.pp + t.pk)                    # all-strength minutes per game played
     return t
+
+
+def _toi_all(years, gt=None):
+    """All-strength TOI (hours) of every player in every game, with his team: DataFrame(player, game, team, toi)."""
+    out = []
+    for y in years:
+        st = read_stints(y)
+        g_ = gt if gt is not None else meta.game_teams([y])
+        e = pd.concat([st[["game", c, "dur"]].rename(columns={c: "player"}).assign(side=k)
+                       for k, c in ((0, "H"), (1, "A"))]).explode("player").dropna(subset=["player"])
+        e = e[e.game.isin(set(g_))].astype({"player": np.int64})
+        e = e.groupby(["player", "game", "side"]).dur.sum().div(3600).rename("toi").reset_index()
+        e["team"] = [g_[g][k] for g, k in zip(e.game, e.side)]
+        out.append(e.drop(columns="side").assign(season=y))
+    return pd.concat(out, ignore_index=True)
+
+
+def toi_limits(years, pos, n=20, min_games=10, q=0.9, q_max=0.99):
+    """Empirical limits on ice-time changes, from players who changed teams (in season or between seasons):
+    dT = mean all-strength TOI / GP over his first n games with the new team - over his last n with the old one
+    (at least min_games each). Returns dict(delta = q-quantile of dT, by position and pooled; tmax = q_max-quantile
+    of TOI / GP over player-team stretches of >= n games, by position; changes = the table)."""
+    a = _toi_all(years).sort_values(["player", "game"])
+    a["seg"] = (a.team != a.groupby("player").team.shift()).groupby(a.player).cumsum()
+    rows = []
+    for p_, d in a.groupby("player"):
+        segs = [x for _, x in d.groupby("seg")]
+        for s0, s1 in zip(segs[:-1], segs[1:]):
+            if len(s0) >= min_games and len(s1) >= min_games:
+                rows.append(dict(player=p_, pos=pos.get(int(p_)), old=s0.team.iloc[0], new=s1.team.iloc[0],
+                                 t_old=60 * s0.toi.iloc[-n:].mean(), t_new=60 * s1.toi.iloc[:n].mean(),
+                                 season_new=s1.season.iloc[0]))
+    ch = pd.DataFrame(rows)
+    ch["dT"] = ch.t_new - ch.t_old
+    st = a.groupby(["player", "seg"]).agg(gp=("toi", "size"), t=("toi", "mean")).reset_index()
+    st = st[st.gp >= n]
+    st["pos"] = st.player.map(pos)
+    st["t"] *= 60
+    dall = float(ch.dT.quantile(q))
+    dP = {P: float(ch.dT[ch.pos == P].quantile(q)) if (ch.pos == P).sum() >= 20 else dall for P in ("F", "D")}
+    out = dict(changes=ch, delta=dP | {"all": dall},
+               tmax={P: float(st.t[st.pos == P].quantile(q_max)) for P in ("F", "D")})
+    return out
+
+
+TOI_LIMITS = dict(delta={"F": 3.0, "D": 3.0}, tmax={"F": 22.5, "D": 26.5})   # defaults; replace by toi_limits(...)
 
 
 REPL = {"F": -10, "D": -20}          # placeholder IDs of replacement-level call-ups: -10, -11, ... / -20, -21, ...
@@ -430,16 +483,20 @@ def recent_skaters(base, team, k=5):
     return out
 
 
-def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=None, before=None, k_pool=5):
+def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=None, before=None, k_pool=5,
+             limits=None):
     """Coach deployment of `team` after skaters / goalies `out` leave and `inc` arrive (rank cascade).
 
     Dressing: the last-game lineup minus `out` plus `inc` (or `dressed` if given), completed / trimmed to n_F
     forwards and n_D defensemen by model value o_i + d_i, from the skaters who played for the team in its last
     k_pool games (no injury data: a player hurt since then may still be called up -- impose `dressed` if so).
     Slotting: by 5v5 (PP / PK) minutes per game relative to the player's own team at his position.
+    PP / PK: nobody goes beyond his ice-time ceiling min(Tmax_pos - other_i, T_old_i + Delta_pos), with T_old his
+    current 5v5 + PP + PK minutes per game and limits = toi_limits(...) (default TOI_LIMITS).
     Slot shares (lines, pairs, units) are the coach's current ones. Goalies: starts of a departing goalie go
     to the arriving one (pro rata to the others if none arrives)."""
     use = usage(base, pos) if use is None else use
+    limits = TOI_LIMITS if limits is None else limits
     before = from_recent(base, team, pos) if before is None else before
     out, inc = {int(i) for i in out}, [int(i) for i in inc]
     sk_in = [i for i in inc if pos.get(i) in ("F", "D")]
@@ -476,18 +533,32 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
     lines = _cascade(keepF, 3, newF, rel("ev"))
     pairs = _cascade(keepD, 2, newD, rel("ev"))
 
+    # ice-time ceiling (5v5 + PP + PK minutes per game): C_i = min(Tmax_pos - other_i, T_old_i + Delta_pos),
+    # other_i = his all-strength TOI not at 5v5 / PP / PK (4v4, 3v3, ...), assumed unchanged
+    T5 = base.ls["T5"]
+    t5 = (Deployment(team, lines, before.line_share[:len(lines)] / before.line_share[:len(lines)].sum(),
+                     pairs, before.pair_share[:len(pairs)] / before.pair_share[:len(pairs)].sum()).toi5(T5))
+    old = (use.ev + use.pp + use.pk)
+    other = (use["all"] - old).clip(lower=0)
+
+    def cap(i):
+        P = pos.get(i)
+        if is_repl(i) or P not in ("F", "D") or i not in old.index:
+            return np.inf
+        return min(limits["tmax"][P] - other[i], old[i] + limits["delta"][P])
+
+    load = Counter({i: t5.get(i, 0.0) for i in dr})
+
     def units(us, shares, key):
         """Units in order of share: holes filled by the most-used players, arrivals displace the lowest-ranked
-        member; an arrival is used until his share of the team's PP (PK) time reaches his former share
-        (his PP (PK) minutes per game / league PP minutes per team-game)."""
-        quota = {i: min(1.0, use[key].get(i, 0.0) / base.T_PP) for i in sk_in}
-        got = Counter()
+        member; nobody is placed beyond his ice-time ceiling."""
         size = max((len(x) for x in us), default=0)
         res = [None] * len(us)
         for k_ in np.argsort(-np.asarray(shares)):
+            add = shares[k_] * base.T_PP
             u = [i for i in us[k_] if i in dr]
-            free = lambda i: i not in sk_in or got[i] < quota[i]
-            cand = sorted((i for i in dr if i not in u and free(i)), key=lambda i: -rel(key)(i))
+            fits = lambda i: load[i] + add <= cap(i)
+            cand = sorted((i for i in dr if i not in u and fits(i)), key=lambda i: -rel(key)(i))
             while len(u) < size and cand:                            # fill holes with the most-used
                 u.append(cand.pop(0))
             for c in [c for c in cand if c in sk_in]:                # arrivals used more elsewhere displace
@@ -495,7 +566,7 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
                 if q is not None and rel(key)(c) > rel(key)(q):
                     u.remove(q); u.append(c)
             for i in u:
-                got[i] += shares[k_]
+                load[i] += add
             res[k_] = tuple(u)
         return res
 
