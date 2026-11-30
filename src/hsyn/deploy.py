@@ -418,11 +418,24 @@ def _cascade(groups, size, players, rank):
     return [tuple(gr) for gr in groups if len(gr) == size]
 
 
-def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=None, before=None):
+def recent_skaters(base, team, k=5):
+    """Skaters who played for `team` in its last k recent games (the press box: excludes long-term absentees)."""
+    r = base.r
+    at, dt = base._att_def(r)
+    last = set(sorted(base.recent.get(team, ()))[-k:])
+    out = set()
+    for col, side in (("off", at), ("dfn", dt)):
+        for u in r[col].values[(side == team) & np.isin(r.game.values, list(last))]:
+            out |= {int(i) for i in u}
+    return out
+
+
+def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=None, before=None, k_pool=5):
     """Coach deployment of `team` after skaters / goalies `out` leave and `inc` arrive (rank cascade).
 
     Dressing: the last-game lineup minus `out` plus `inc` (or `dressed` if given), completed / trimmed to n_F
-    forwards and n_D defensemen by model value o_i + d_i, from the team's recent skaters not dressed.
+    forwards and n_D defensemen by model value o_i + d_i, from the skaters who played for the team in its last
+    k_pool games (no injury data: a player hurt since then may still be called up -- impose `dressed` if so).
     Slotting: by 5v5 (PP / PK) minutes per game relative to the player's own team at his position.
     Slot shares (lines, pairs, units) are the coach's current ones. Goalies: starts of a departing goalie go
     to the arriving one (pro rata to the others if none arrives)."""
@@ -431,7 +444,7 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
     out, inc = {int(i) for i in out}, [int(i) for i in inc]
     sk_in = [i for i in inc if pos.get(i) in ("F", "D")]
     g_in = [i for i in inc if pos.get(i) == "G"]
-    pool = set(use.index[use.team == team]) - out
+    pool = (set(use.index[use.team == team]) & recent_skaters(base, team, k_pool)) - out
     dr = (set(before.skaters()) - out) | set(sk_in) if dressed is None else {int(i) for i in dressed}
     avail = {P: [i for i in dr | pool if pos.get(i) == P] for P in ("F", "D")}
     tgt = {"F": min(n_F, len(avail["F"])), "D": min(n_D, len(avail["D"]))}
@@ -463,21 +476,30 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
     lines = _cascade(keepF, 3, newF, rel("ev"))
     pairs = _cascade(keepD, 2, newD, rel("ev"))
 
-    def units(us, key):
-        res = []
-        for u in us:
-            u = [i for i in u if i in dr]
-            size = max(len(x) for x in us)
-            cand = sorted((i for i in dr if i not in u), key=lambda i: -rel(key)(i))
+    def units(us, shares, key):
+        """Units in order of share: holes filled by the most-used players, arrivals displace the lowest-ranked
+        member; an arrival is used until his share of the team's PP (PK) time reaches his former share
+        (his PP (PK) minutes per game / league PP minutes per team-game)."""
+        quota = {i: min(1.0, use[key].get(i, 0.0) / base.T_PP) for i in sk_in}
+        got = Counter()
+        size = max((len(x) for x in us), default=0)
+        res = [None] * len(us)
+        for k_ in np.argsort(-np.asarray(shares)):
+            u = [i for i in us[k_] if i in dr]
+            free = lambda i: i not in sk_in or got[i] < quota[i]
+            cand = sorted((i for i in dr if i not in u and free(i)), key=lambda i: -rel(key)(i))
             while len(u) < size and cand:                            # fill holes with the most-used
                 u.append(cand.pop(0))
-            for c in cand:                                           # arrivals used more elsewhere displace
-                if c in sk_in and u and rel(key)(c) > min(rel(key)(i) for i in u):
-                    u.remove(min(u, key=rel(key))); u.append(c)
-            res.append(tuple(u))
+            for c in [c for c in cand if c in sk_in]:                # arrivals used more elsewhere displace
+                q = min((i for i in u if i not in sk_in), key=rel(key), default=None)
+                if q is not None and rel(key)(c) > rel(key)(q):
+                    u.remove(q); u.append(c)
+            for i in u:
+                got[i] += shares[k_]
+            res[k_] = tuple(u)
         return res
 
-    pp, pk = units(before.pp, "pp"), units(before.pk, "pk")
+    pp, pk = units(before.pp, before.pp_share, "pp"), units(before.pk, before.pk_share, "pk")
     gl = {g_: s_ for g_, s_ in before.goalies.items() if g_ not in out}
     lost = sum(s_ for g_, s_ in before.goalies.items() if g_ in out)
     if g_in:
