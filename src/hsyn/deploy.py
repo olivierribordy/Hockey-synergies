@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .fm import synergy
+from .rapm import player_part
 
 
 @dataclass
@@ -94,7 +95,13 @@ def from_recent(base, team, pos):
         m = (side == team) & rec(side, g)
         skaters += list(r[col].values[m])
         w += list(r.dur.values[m])
-    trios, pairs_c, toi = Counter(), Counter(), Counter()
+    trios, pairs_c, toi, gpl = Counter(), Counter(), Counter(), {}
+    games = []
+    for col, side in (("off", at), ("dfn", dt)):
+        games += list(g[(side == team) & rec(side, g)])
+    for sk, gm in zip(skaters, games):
+        for i in sk:
+            gpl.setdefault(int(i), set()).add(gm)
     for sk, d in zip(skaters, w):
         F = tuple(sorted(int(i) for i in sk if pos.get(int(i)) == "F"))
         D = tuple(sorted(int(i) for i in sk if pos.get(int(i)) == "D"))
@@ -113,8 +120,9 @@ def from_recent(base, team, pos):
         lines.append(tuple(restF[:3])); restF = restF[3:]
     while len(pairs) < 3 and len(restD) >= 2:
         pairs.append(tuple(restD[:2])); restD = restD[2:]
-    ls_ = np.array([np.mean([toi[i] for i in l]) for l in lines]); ls_ /= ls_.sum()
-    ps_ = np.array([np.mean([toi[i] for i in p]) for p in pairs]); ps_ /= ps_.sum()
+    tpg = lambda i: toi[i] / max(len(gpl.get(i, ())), 1)             # 5v5 TOI per game played
+    ls_ = np.array([np.mean([tpg(i) for i in l]) for l in lines]); ls_ /= ls_.sum()
+    ps_ = np.array([np.mean([tpg(i) for i in p]) for p in pairs]); ps_ /= ps_.sum()
     o = np.argsort(-ls_); lines, ls_ = [lines[i] for i in o], ls_[o]
     o = np.argsort(-ps_); pairs, ps_ = [pairs[i] for i in o], ps_[o]
 
@@ -202,6 +210,76 @@ def with_deployment(base, dep, strengths_=None, team=None):
     return m
 
 
+def _team_rows(base, team):
+    """Recent 5v5 rows where `team` attacks (O) / defends (D): skater lists of `team`, durations, per-row parts."""
+    inp, r = base.inp, base.r
+    at, dt = base._att_def(r)
+    g = r.game.values
+    out = {}
+    for key, col, side in (("O", "off", at), ("D", "dfn", dt)):
+        m = (side == team) & base._is_recent(side, g)
+        rr = r[m]
+        if key == "O":
+            v = player_part(rr, pd.DataFrame(dict(off=inp["eff"].off, dfn=0.0)))
+            if inp.get("U") is not None:
+                v = v + synergy(rr, inp["U"], np.ones(inp.get("k", 4)))
+        else:
+            v = -player_part(rr, pd.DataFrame(dict(off=0.0, dfn=inp["eff"].dfn)))
+        out[key] = ([tuple(int(i) for i in u) for u in rr[col].values], rr.dur.values.astype(float), np.asarray(v))
+    return out
+
+
+def _rake(units, w, target, n_iter=200):
+    """Max-entropy reweighting w' = w exp(sum_{i in unit} eta_i) such that each player's share of the time
+    matches `target` (generalized iterative scaling, step 1/max unit size)."""
+    w = w / w.sum()
+    pl = sorted(target)
+    idx = {p: k for k, p in enumerate(pl)}
+    A = np.zeros((len(units), len(pl)))
+    for s_, u in enumerate(units):
+        for i in u:
+            if i in idx:
+                A[s_, idx[i]] = 1.0
+    t = np.array([target[p] for p in pl])
+    a = 1.0 / max(A.sum(1).max(), 1)
+    for _ in range(n_iter):
+        cur = w @ A
+        f = np.where(cur > 0, t / np.maximum(cur, 1e-12), 1.0)
+        w = w * np.exp(a * (A @ np.log(f)))
+        w /= w.sum()
+    return w
+
+
+def decompose_coach(base, dep):
+    """5v5 gap between the coach deployment and the factual strengths, telescoped in three steps:
+    roster       keep only stints whose skaters are all in the deployment (actual combinations, reweighted);
+    allocation   rake those stints so each player's share of 5v5 time equals the deployment's;
+    combinations replace the actual combinations by the deployment's lines x pairs (independent shares).
+    Returns O5, D5 at each step (league-centred) and the step contributions to GD_per_game."""
+    rows, dressed = _team_rows(base, dep.team), set(dep.skaters())
+    T5 = base.ls["T5"]
+    target = (dep.toi5(T5) / T5).to_dict()
+    st = {"obs": dict(O5=base.O5[dep.team], D5=base.D5[dep.team])}
+    agg = {"O": lambda w, v: np.log(w @ np.exp(v) / w.sum()) - base._cen["O5"],
+           "D": lambda w, v: -np.log(w @ np.exp(-v) / w.sum()) - base._cen["D5"]}
+    st["roster"], st["alloc"] = {}, {}
+    for key in ("O", "D"):
+        units, w, v = rows[key]
+        m = np.array([set(u) <= dressed for u in units])
+        st["roster"][key + "5"] = agg[key](w[m], v[m])
+        st["alloc"][key + "5"] = agg[key](_rake([units[i] for i in np.where(m)[0]], w[m], target), v[m])
+        st["roster"]["cov_" + key] = w[m].sum() / w.sum()
+    full = strengths(base, dep)
+    st["dep"] = dict(O5=full["O5"], D5=full["D5"])
+    gd = {k: with_deployment(base, None, {"O5": v["O5"], "D5": v["D5"]}, team=dep.team).rating().GD_per_game[dep.team]
+          for k, v in st.items()}
+    steps = ["obs", "roster", "alloc", "dep"]
+    out = {f"{k}_{s_}": st[s_][k] for s_ in steps for k in ("O5", "D5")}
+    out.update({f"dGD5_{b}": gd[b] - gd[a] for a, b in zip(steps[:-1], steps[1:])})
+    out["cov_stints"] = 0.5 * (st["roster"]["cov_O"] + st["roster"]["cov_D"])
+    return out
+
+
 def check_coach(base, pos, teams=None):
     """Per team: strengths from its coach deployment (_dep) vs TeamModel's stint-based strengths (_obs), and
     dGD = GD_per_game with the coach deployment minus the factual GD_per_game."""
@@ -216,5 +294,6 @@ def check_coach(base, pos, teams=None):
         for grp in (("O5",), ("D5",), ("OP",), ("DP",), ("F",), ("G",), ("PD", "PT")):   # one component at a time
             row["dGD_" + "+".join(grp)] = gd({k: st[k] for k in grp if k in st}, t)
         row.update({"cov_" + k: v for k, v in dep.coverage.items()})
+        row.update(decompose_coach(base, dep))
         rows[t] = row
     return pd.DataFrame(rows).T.astype(float)

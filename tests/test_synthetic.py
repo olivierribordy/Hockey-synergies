@@ -234,3 +234,14 @@ def test_deployment_reproduces_strengths(data):
     assert len(dep.lines) == 4 and len(dep.pairs) == 3 and np.isclose(dep.line_share.sum(), 1)
     c = deploy.check_coach(base, pos)
     assert np.corrcoef(c.O5_dep, c.O5_obs)[0, 1] > 0.95 and np.corrcoef(c.D5_dep, c.D5_obs)[0, 1] > 0.9
+
+
+def test_rake_matches_targets():
+    from hsyn import deploy
+    rng = np.random.default_rng(0)
+    units = [tuple(rng.choice(8, 3, replace=False)) for _ in range(400)]
+    w = rng.uniform(0.5, 2, 400)
+    tgt = {p: 3 / 8 for p in range(8)}
+    w2 = deploy._rake(units, w, tgt, n_iter=500)
+    A = np.array([[p in u for p in range(8)] for u in units], float)
+    assert np.allclose(w2 @ A, 3 / 8, atol=1e-3)
