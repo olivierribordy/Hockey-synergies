@@ -129,7 +129,10 @@ def penalty_prior(Q, nC, D, A, r, lam0, lam1):
     per block lam0 ||beta - m r||^2 + lam1 ||D beta - A theta||^2, context unpenalized."""
     Bbb = (lam0 * sp.identity(Q) + lam1 * (D.T @ D)).tocsr()
     Bbx = sp.hstack([-lam1 * sp.csr_matrix(D.T @ A), -lam0 * sp.csr_matrix(r[:, None])]).tocsr()
-    Bxx = sp.block_diag([lam1 * sp.csr_matrix(A.T @ A), sp.csr_matrix([[lam0 * r @ r]])]).tocsr()
+    k = A.shape[1]
+    eps = 1e-4 * lam0                                    # keeps theta / m identified (one season: no changes to fit)
+    Bxx = (sp.block_diag([lam1 * sp.csr_matrix(A.T @ A), sp.csr_matrix([[lam0 * r @ r]])])
+           + eps * sp.identity(k + 1)).tocsr()
     Zc = sp.csr_matrix((nC, nC))
     return sp.bmat([[Bbb, None, None, Bbx, None],
                     [None, Bbb, None, None, Bbx],
