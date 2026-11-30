@@ -17,6 +17,7 @@ special    power play / penalty kill with a 5v5 prior
 value      contributions, goals above average, Net-Rating-like basis
 evaluate   rolling-origin harness and game backtests (v1, v2)
 project    team strengths, season simulation, standings projections and backtest
+deploy     deployment model: lineup -> units, ice time -> team strengths
 trade      counterfactual deployments (trades, swaps) and their decomposition
 cache      disk cache for expensive fits
 """

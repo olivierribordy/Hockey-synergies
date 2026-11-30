@@ -218,3 +218,19 @@ def test_trade_counterfactual(data):
     assert np.isclose(dec[["off_individual", "off_amplification", "off_chemistry"]].sum(), direct, rtol=1e-6)
     out = trade.impact(base, {"T1": {y: x}}, s)
     assert out["teams"].loc["T1", "d_GD_per_game"] > 0
+
+
+def test_deployment_reproduces_strengths(data):
+    from hsyn import deploy, penalties
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    pp = special.fit_pp(YRS, m["eff"])
+    pos = meta.positions(YRS)
+    inp = project.inputs_final(2023, m, pp, ff, penalties.fit_all(YRS, pos), pos)
+    base = project.TeamModel(2023, inp, meta.season_scores(2023), s)
+    dep = deploy.from_recent(base, "T1", pos)
+    assert len(dep.lines) == 4 and len(dep.pairs) == 3 and np.isclose(dep.line_share.sum(), 1)
+    c = deploy.check_coach(base, pos)
+    assert np.corrcoef(c.O5_dep, c.O5_obs)[0, 1] > 0.95 and np.corrcoef(c.D5_dep, c.D5_obs)[0, 1] > 0.9

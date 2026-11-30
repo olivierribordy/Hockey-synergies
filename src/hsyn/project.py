@@ -256,6 +256,7 @@ class TeamModel:
         self.O5, self.D5 = self._center("O5", O5), self._center("D5", D5)
         tot_o = (inp["k_o"] * eff.off).add(inp["dev_o"], fill_value=0)
         tot_d = (inp["k_d"] * eff.dfn).add(inp["dev_d"], fill_value=0)
+        self.tot_o, self.tot_d = tot_o, tot_d                 # total PP / PK effects (deployment model)
         offp = player_part(rp, pd.DataFrame(dict(off=tot_o, dfn=0.0)).fillna(0))
         dp = -player_part(rp, pd.DataFrame(dict(off=0.0, dfn=tot_d)).fillna(0))
         OP, DP = self._od(rp, offp, dp)
@@ -266,6 +267,7 @@ class TeamModel:
                .groupby("player").t.sum())
         sh = s[(s.season == self.S) & (s.strength == "5v5") & s.game.isin(set(self.played.index))].shooter.value_counts()
         srate, mrate = (sh / toi).dropna(), sh.sum() / toi.sum()
+        self.srate, self.mrate = srate, mrate                 # 5v5 shots per second of TOI (deployment model)
         lens = r.off.map(len).values
         rows = np.repeat(np.arange(len(r)), lens)
         pl = np.concatenate(r.off.values)
@@ -287,6 +289,7 @@ class TeamModel:
         for T, m in self.swaps.items():
             k = (gs.team == T).values
             gs.loc[k, "g"] = [m.get(int(p), p) for p in gs.g.values[k]]
+        self.starts = gs.groupby("team").g.value_counts(normalize=True)   # goalie share of recent starts
         G = gs.assign(f=np.exp(-gs.g.map(inp["gam"]).fillna(0))).groupby("team").f.mean()
         self.G = self._center("G", G, log=False)
 
