@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 import hsyn
-from hsyn import evaluate, finishing, fm, meta, project, rapm, rows, special
+from hsyn import evaluate, finishing, fm, meta, project, rapm, rows, special, value
 
 from synth import make
 
@@ -171,3 +171,10 @@ def test_spectral_null_calibrated_without_chemistry(data):
     out = fm.spectral_test_sides(YRS, m0, n_boot=3, k=2, verbose=False)
     nt = np.mean([x[0][0] for x in out["null"]["def"]])
     assert out["obs"]["def"][0][0] < 1.25 * nt
+
+
+def test_qoc(data):
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    q = value.qoc(2023, m, k=2)
+    assert {"qoc_att", "qoc_def", "qot_att", "qot_def", "raw_bias_ga"} <= set(q.columns)
+    assert np.isfinite(q[["qoc_att", "qoc_def"]].values).all() and q.qoc_att.std() > 0

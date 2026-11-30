@@ -146,3 +146,50 @@ def unexplained_persistence(y, s, tmin=300):
     j = res[0].join(res[1], lsuffix="0", rsuffix="1").dropna()
     j = j[(j.dur0 / 120 >= tmin) & (j.dur1 / 120 >= tmin)]
     return np.corrcoef(j.u0 / j.dur0, j.u1 / j.dur1)[0, 1], len(j)
+
+
+def qoc(y, mfit, names=None, k=4):
+    """Quality of competition and of teammates per player in season y, from the final model's effects.
+
+    For each 5v5 row, with o / d the season-y log-scale effects and f_r the offensive chemistry:
+      qoc_att : opponents' attack faced while defending   = mean over his defending rows of sum_{att} o_j + f_r
+      qoc_def : opponents' defence faced while attacking  = mean over his attacking rows of sum_{def} d_j
+      qot_att : teammates' attack (himself excluded)      = mean over his attacking rows of sum_{att, j != i} o_j
+      qot_def : teammates' defence (himself excluded)     = mean over his defending rows of sum_{def, j != i} d_j
+    Means are weighted by duration and reported as rate effects e^x - 1 (+0.10 = 10% above an average unit).
+    raw_bias_ga / raw_bias_gf: xG/60 against / for that his deployment adds to raw on-ice numbers
+    (mu * qoc_att, -mu * qoc_def), i.e. the error of a model without opponents.
+    """
+    r = load_ev2([y], "xg")
+    e = eff_table(mfit["eff"])
+    e = e[e.season == y].set_index("player")
+    o_of = lambda lists: player_part(pd.DataFrame(dict(off=lists, dfn=[np.array([], dtype=np.int64)] * len(lists))),
+                                     pd.DataFrame(dict(off=e.off, dfn=0.0)))
+    s_off = o_of(r.off) + synergy(r, mfit["U"], np.ones(k))                 # attack of the attacking unit
+    s_dfn = -player_part(pd.DataFrame(dict(off=[np.array([], dtype=np.int64)] * len(r), dfn=r.dfn)),
+                         pd.DataFrame(dict(off=0.0, dfn=e.dfn)))                 # defence of the defending unit
+    w = r.dur.values.astype(float)
+    mu = 3600 * r.y.sum() / r.dur.sum()
+
+    def agg(lists, val, own=None):
+        lens = lists.map(len).values
+        rows = np.repeat(np.arange(len(lists)), lens)
+        pl = np.concatenate(lists.values)
+        v = val[rows] - (0.0 if own is None else own.reindex(pl).fillna(0).values)
+        d = pd.DataFrame(dict(player=pl, wv=w[rows] * v, w=w[rows])).groupby("player")[["wv", "w"]].sum()
+        return d.wv / d.w, d.w / 60
+
+    qoc_att, toi_d = agg(r.dfn, s_off)
+    qoc_def, toi_a = agg(r.off, s_dfn)
+    qot_att, _ = agg(r.off, s_off, e.off)
+    qot_def, _ = agg(r.dfn, s_dfn, e.dfn)
+    out = pd.DataFrame(dict(toi5=toi_a.reindex(toi_d.index.union(toi_a.index)).fillna(0)))
+    for name, ser in (("qoc_att", qoc_att), ("qoc_def", qoc_def), ("qot_att", qot_att), ("qot_def", qot_def)):
+        out[name] = np.expm1(ser.reindex(out.index))
+    out["raw_bias_ga"] = mu * out.qoc_att
+    out["raw_bias_gf"] = -mu * out.qoc_def
+    if names is not None:
+        out["name"] = out.index.map(names)
+    for c in ("qoc_att", "qoc_def"):
+        out[c + "_pct"] = out[c].rank(pct=True)
+    return out

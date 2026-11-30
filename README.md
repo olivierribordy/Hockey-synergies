@@ -88,7 +88,7 @@ The `tag` labels the data version (date of the last xG refit). Change it only wh
 | `finishing` | `fit_finishing`, `attach_effects`, `season_tables`, `fit_fin_years`, `cv_goalies`, `cv_goalies_forecast` |
 | `special` | `fit_pp` (explicit 5v5 prior), `pp_tables`, `cv_pp` |
 | `penalties` | `counts`, `split_half`, `cv`, `fit`, `fit_all`, `value_per_penalty`, `season_table` |
-| `value` | `contributions`, `leaderboard`, `season_board`, `pace_board`, `unexplained_persistence` |
+| `value` | `contributions`, `leaderboard`, `season_board`, `pace_board` (iso / ctx / amp), `qoc` (quality of competition / teammates), `unexplained_persistence` |
 | `evaluate` | `Harness` (rolling origins), `backtest_games` (v1), `backtest_v2` (+ `v2+pen`), `summarize`, `calibration` |
 | `project` | `TeamModel`, `simulate`, `project_current`, `inputs_final` / `_origin` / `_inseason`, `backtest_standings` |
 | `cache`, `workflow` | Disk cache of fits; `final_model` loader |
