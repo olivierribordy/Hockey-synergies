@@ -325,3 +325,167 @@ def check_coach(base, pos, teams=None, **kw):
         row.update(decompose_coach(base, dep))
         rows[t] = row
     return pd.DataFrame(rows).T.astype(float)
+
+
+# ----------------------------------------------------------------------------- roster changes (coach mode)
+
+def usage(base, pos):
+    """Recent usage of every skater with his (main) recent team: 5v5, PP and PK minutes per game played,
+    and the same relative to his team's mean at his position (the scale on which players are slotted)."""
+    out = []
+    for rr, kind in ((base.r, "ev"), (base.rp, "pp")):
+        at, dt = base._att_def(rr)
+        g = rr.game.values
+        for col, side in (("off", at), ("dfn", dt)):
+            m = base._is_recent(side, g)
+            e = pd.DataFrame(dict(p=rr[col].values[m], team=side[m], g=g[m], d=rr.dur.values[m])).explode("p")
+            e["kind"] = kind if kind == "ev" else ("pp" if col == "off" else "pk")
+            out.append(e)
+    e = pd.concat(out).astype({"p": np.int64})
+    gp = e[e.kind == "ev"].groupby(["p", "team"]).g.nunique()
+    t = e.groupby(["p", "team", "kind"]).d.sum().unstack("kind").fillna(0.0)
+    t = t.join(gp.rename("gp"), how="inner")
+    t = t.loc[t.groupby(level="p").ev.idxmax().values].reset_index(level="team")   # main recent team
+    t["pos"] = t.index.map(pos)
+    for k in ("ev", "pp", "pk"):
+        t[k] = t.get(k, 0.0) / t.gp / 60 / (2 if k == "ev" else 1)    # 5v5 rows count each shift twice (O and D)
+        t[k + "_rel"] = t[k] / t.groupby(["team", "pos"])[k].transform("mean")
+    return t
+
+
+REPL = {"F": -10, "D": -20}          # placeholder IDs of replacement-level call-ups: -10, -11, ... / -20, -21, ...
+
+
+def is_repl(i):
+    return int(i) < 0
+
+
+def with_replacement(base, use, max_gp=5):
+    """Shallow copy of `base` whose inputs know replacement-level players (IDs REPL[P] - k): the TOI-weighted
+    mean effects of skaters with at most `max_gp` recent games (call-ups / depth), by position."""
+    m = copy.copy(base)
+    inp = dict(base.inp)
+    low = use[use.gp <= max_gp]
+    eff, rows_e, rows_o, rows_d, pos2 = inp["eff"], {}, {}, {}, dict(inp.get("pos") or {})
+    for P, i0 in REPL.items():
+        l = low[low.pos == P]
+        w = l.ev.values * l.gp.values
+        wm = lambda ser: float(np.average(ser.reindex(l.index).fillna(0).values, weights=w)) if w.sum() > 0 else 0.0
+        e = dict(off=wm(eff.off), dfn=wm(eff.dfn))
+        for k in range(10):
+            rows_e[i0 - k] = e
+            rows_o[i0 - k], rows_d[i0 - k] = wm(base.tot_o), wm(base.tot_d)
+            pos2[i0 - k] = P
+    inp["eff"] = pd.concat([eff, pd.DataFrame(rows_e).T.reindex(columns=eff.columns)])
+    inp["pos"] = pos2
+    m.inp = inp
+    m.tot_o = pd.concat([base.tot_o, pd.Series(rows_o)])
+    m.tot_d = pd.concat([base.tot_d, pd.Series(rows_d)])
+    return m
+
+
+def _value(base, i):
+    eff = base.inp["eff"]
+    return eff.off.get(i, 0.0) + eff.dfn.get(i, 0.0)
+
+
+def _cascade(groups, size, players, rank):
+    """Rank cascade: `groups` (ordered slots, departed players already removed) receive `players`. Each new
+    player enters the slot matching his rank among all dressed players at the position, displacing the slot's
+    lowest-ranked member downward; holes left by departures are filled by promotion from the slots below."""
+    groups = [list(gr) for gr in groups]
+    while len(groups) * size < sum(map(len, groups)) + len(players):
+        groups.append([])
+    allp = [i for gr in groups for i in gr] + list(players)
+    order = sorted(allp, key=lambda i: -rank(i))
+    for p in sorted(players, key=lambda i: -rank(i)):
+        k = min(order.index(p) // size, len(groups) - 1)
+        groups[k].append(p)
+        while len(groups[k]) > size and k + 1 < len(groups):
+            q = min((i for i in groups[k] if i != p), key=rank)
+            groups[k].remove(q); groups[k + 1].append(q)
+            k, p = k + 1, q
+    for k in range(len(groups)):                                     # promotion into holes
+        while len(groups[k]) < size:
+            below = [i for gr in groups[k + 1:] for i in gr]
+            if not below:
+                break
+            q = max(below, key=rank)
+            for gr in groups[k + 1:]:
+                if q in gr:
+                    gr.remove(q)
+            groups[k].append(q)
+    return [tuple(gr) for gr in groups if len(gr) == size]
+
+
+def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=None, before=None):
+    """Coach deployment of `team` after skaters / goalies `out` leave and `inc` arrive (rank cascade).
+
+    Dressing: the last-game lineup minus `out` plus `inc` (or `dressed` if given), completed / trimmed to n_F
+    forwards and n_D defensemen by model value o_i + d_i, from the team's recent skaters not dressed.
+    Slotting: by 5v5 (PP / PK) minutes per game relative to the player's own team at his position.
+    Slot shares (lines, pairs, units) are the coach's current ones. Goalies: starts of a departing goalie go
+    to the arriving one (pro rata to the others if none arrives)."""
+    use = usage(base, pos) if use is None else use
+    before = from_recent(base, team, pos) if before is None else before
+    out, inc = {int(i) for i in out}, [int(i) for i in inc]
+    sk_in = [i for i in inc if pos.get(i) in ("F", "D")]
+    g_in = [i for i in inc if pos.get(i) == "G"]
+    pool = set(use.index[use.team == team]) - out
+    dr = (set(before.skaters()) - out) | set(sk_in) if dressed is None else {int(i) for i in dressed}
+    avail = {P: [i for i in dr | pool if pos.get(i) == P] for P in ("F", "D")}
+    tgt = {"F": min(n_F, len(avail["F"])), "D": min(n_D, len(avail["D"]))}
+    gap = n_F + n_D - tgt["F"] - tgt["D"]                            # short at one position: dress an extra
+    for P in ("F", "D"):                                             # player at the other (11F / 7D, 13F / 5D)
+        add = min(gap, len(avail[P]) - tgt[P]); tgt[P] += add; gap -= add
+    for P in ("F", "D"):
+        cur = sorted((i for i in dr if pos.get(i) == P), key=lambda i: -_value(base, i))
+        for i in cur[tgt[P]:]:                                       # too many: scratch the lowest value
+            dr.discard(i)
+        extra = sorted((i for i in pool - dr if pos.get(i) == P), key=lambda i: -_value(base, i))
+        dr |= set(extra[:max(tgt[P] - len(cur), 0)])                # too few: dress from the press box
+    deficit = n_F + n_D - len(dr)                                    # still short: replacement-level call-ups
+    nF_have = sum(pos.get(i) == "F" for i in dr)
+    for k in range(max(deficit, 0)):
+        P = "F" if nF_have + k < n_F else "D"
+        i = REPL[P] - k
+        dr.add(i); pos = {**pos, i: P}
+    rel = lambda k: (lambda i: use[k + "_rel"].get(i, 0.0))
+    Fs = sorted((i for i in dr if pos.get(i) == "F"), key=lambda i: -rel("ev")(i))
+    Ds = sorted((i for i in dr if pos.get(i) == "D"), key=lambda i: -rel("ev")(i))
+    Fs, Ds = Fs + Ds[n_D:], Ds[:n_D] + Fs[n_F:]                      # the extra player (lowest usage) swings
+    Fs = Fs[:n_F] if len(Fs) > n_F and len(Ds) >= n_D else Fs
+    onF, onD = {j for l in before.lines for j in l}, {j for p in before.pairs for j in p}
+    newF = [i for i in Fs if i not in onF]
+    newD = [i for i in Ds if i not in onD]
+    keepF = [[i for i in l if i in Fs] for l in before.lines]
+    keepD = [[i for i in p if i in Ds] for p in before.pairs]
+    lines = _cascade(keepF, 3, newF, rel("ev"))
+    pairs = _cascade(keepD, 2, newD, rel("ev"))
+
+    def units(us, key):
+        res = []
+        for u in us:
+            u = [i for i in u if i in dr]
+            size = max(len(x) for x in us)
+            cand = sorted((i for i in dr if i not in u), key=lambda i: -rel(key)(i))
+            while len(u) < size and cand:                            # fill holes with the most-used
+                u.append(cand.pop(0))
+            for c in cand:                                           # arrivals used more elsewhere displace
+                if c in sk_in and u and rel(key)(c) > min(rel(key)(i) for i in u):
+                    u.remove(min(u, key=rel(key))); u.append(c)
+            res.append(tuple(u))
+        return res
+
+    pp, pk = units(before.pp, "pp"), units(before.pk, "pk")
+    gl = {g_: s_ for g_, s_ in before.goalies.items() if g_ not in out}
+    lost = sum(s_ for g_, s_ in before.goalies.items() if g_ in out)
+    if g_in:
+        for g_ in g_in:
+            gl[g_] = gl.get(g_, 0.0) + lost / len(g_in)
+    elif gl and lost:
+        tot = sum(gl.values())
+        gl = {g_: s_ * (1 + lost / tot) for g_, s_ in gl.items()}
+    return Deployment(team, lines, before.line_share[:len(lines)] / before.line_share[:len(lines)].sum(),
+                      pairs, before.pair_share[:len(pairs)] / before.pair_share[:len(pairs)].sum(),
+                      pp, before.pp_share, pk, before.pk_share, gl)

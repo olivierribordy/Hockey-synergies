@@ -17,6 +17,7 @@ expressed in expected goals per game (x 5v5 minutes per game / 60).
 import numpy as np
 import pandas as pd
 
+from . import deploy
 from .fm import synergy
 from .project import TeamModel, playoff_probs, simulate
 from .rapm import player_part
@@ -96,3 +97,46 @@ def impact(base, swaps, s, st0=None, fut=None, NS=10_000, seed=0, tau=None):
                                        playoff=playoff_probs(p0, st0), d_playoff=playoff_probs(p1, st0) - playoff_probs(p0, st0)),
                                   index=st0.index)
     return out
+
+
+# ----------------------------------------------------------------------------- trades as roster changes
+
+KEYS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
+
+
+def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=None, dressed=None, use=None):
+    """Effect of roster changes `moves` = {team: dict(out=[ids], in=[ids])} (any numbers, any positions).
+
+    Each team is redeployed in coach mode (deploy.redeploy: dressing to 12F / 6D, rank cascade into lines,
+    pairs, PP / PK units, goalie starts; replacement-level call-ups if the roster is short). Strengths are anchored on the factual ones:
+        s_trade = s_obs + [s_dep(after) - s_dep(before)],
+    so only the change in deployment counts, not the level gap between the stylized and actual deployment.
+    `dressed` = {team: set of skaters} imposes dressing decisions.
+
+    Returns dict(model, teams = rating changes, deployments = {team: (before, after)}, sim if st0 / fut)."""
+    use = deploy.usage(base, pos) if use is None else use
+    br = deploy.with_replacement(base, use)                    # knows replacement-level call-ups (IDs < 0)
+    m, deps = base, {}
+    for T, mv in moves.items():
+        before = deploy.from_recent(base, T, pos)
+        after = deploy.redeploy(base, T, pos, mv.get("out", ()), mv.get("in", ()),
+                                dressed=(dressed or {}).get(T), use=use, before=before)
+        sb, sa = deploy.strengths(br, before), deploy.strengths(br, after)
+        st = {}
+        for k in KEYS:
+            obs = getattr(base, k, None)
+            if obs is not None and k in sa and k in sb:
+                st[k] = obs[T] + (sa[k] - sb[k]) if k in ("O5", "D5", "OP", "DP") else obs[T] * sa[k] / sb[k]
+        m = deploy.with_deployment(m, None, st, team=T)
+        deps[T] = (before, after)
+    rb, rc = base.rating(), m.rating()
+    teams = (rc - rb).loc[sorted(moves)].add_prefix("d_")
+    teams["GD_per_game_before"] = rb.GD_per_game.reindex(teams.index)
+    res = dict(model=m, teams=teams, deployments=deps)
+    if st0 is not None and fut is not None:
+        p0 = simulate(st0, fut, base, NS, seed, tau=tau)
+        p1 = simulate(st0, fut, m, NS, seed, tau=tau)
+        res["sim"] = pd.DataFrame(dict(exp_pts=p0.mean(0), d_exp_pts=p1.mean(0) - p0.mean(0),
+                                       playoff=playoff_probs(p0, st0),
+                                       d_playoff=playoff_probs(p1, st0) - playoff_probs(p0, st0)), index=st0.index)
+    return res

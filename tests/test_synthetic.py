@@ -262,3 +262,33 @@ def test_deployment_lineups(data):
     out = sorted(last)[0]
     dep2 = deploy.from_recent(base, "T1", pos, lineup=last - {out} | set(dep.skaters()) - {out})
     assert out not in dep2.skaters()
+
+
+def test_cascade_promotion_and_insertion():
+    from hsyn import deploy
+    rank = {1: 9, 2: 8, 3: 7, 4: 6, 5: 5, 6: 4, 7: 3, 8: 2, 9: 1, 99: 8.5}.get
+    lines = [[1, 2], [4, 5, 6], [7, 8, 9]]                    # 3 left line 1
+    out = deploy._cascade(lines, 3, [99], rank)
+    assert out[0] == (1, 2, 99) and set(out[1]) == {4, 5, 6}
+    out = deploy._cascade([[1, 2], [4, 5, 6], [7, 8, 9]], 3, [], rank)     # nobody arrives: promotion
+    assert set(out[0]) == {1, 2, 4} and len(out) == 2
+
+
+def test_roster_trade(data):
+    from hsyn import deploy, penalties, trade
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    pos = meta.positions(YRS)
+    inp = project.inputs_final(2023, m, special.fit_pp(YRS, m["eff"]), ff, penalties.fit_all(YRS, pos), pos)
+    base = project.TeamModel(2023, inp, meta.season_scores(2023), s)
+    use = deploy.usage(base, pos)
+    assert trade.roster_trade(base, {"T1": {}}, pos, use=use)["teams"].d_GD_per_game.abs().max() < 1e-12
+    d1, d2 = deploy.from_recent(base, "T1", pos), deploy.from_recent(base, "T2", pos)
+    f1, dd2 = d1.lines[0][0], d2.pairs[0][0]
+    r = trade.roster_trade(base, {"T1": {"out": [f1], "in": [dd2]}, "T2": {"out": [dd2], "in": [f1]}}, pos, use=use)
+    for T, (b, a) in r["deployments"].items():
+        assert [len(l) for l in a.lines] == [3] * 4 and [len(p) for p in a.pairs] == [2] * 3
+        assert len(a.skaters()) == 18
+    assert dd2 in r["deployments"]["T1"][1].skaters() and f1 in r["deployments"]["T2"][1].skaters()
