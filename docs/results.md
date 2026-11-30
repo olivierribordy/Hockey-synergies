@@ -133,6 +133,31 @@ RMSE per season:
 - The FM term absorbs it.
 - No defensive chemistry is detectable: the directions are diffuse ($n_{\text{eff}}$ 17–25) and grouped by team. The model stays offensive-only.
 
+## Chemistry over time (Nov. 29, 2026)
+
+**Persistence of pair chemistry** (`fm.pair_persistence`). The residuals come from weakly penalized fits without chemistry, fitted separately on each half-season and each season. The test was validated on synthetic data: $\rho\approx1$ when chemistry is planted stable, $\approx0$ when it is renewed every season.
+
+| Season | $r_{\text{in}}$ (even/odd) | Pairs | $R$ | $r_{\text{across}}$ (s → s+1) | Pairs | $\rho$ |
+|---|---|---|---|---|---|---|
+| 2021-22 | 0.073 | 3,050 | 0.136 | 0.020 | 1,159 | 0.18 |
+| 2022-23 | 0.050 | 3,134 | 0.095 | 0.001 | 1,142 | 0.01 |
+| 2023-24 | 0.092 | 3,140 | 0.168 | 0.097 | 1,133 | 0.69 |
+| 2024-25 | 0.063 | 3,187 | 0.119 | 0.090 | 1,271 | 0.95 |
+| 2025-26 | 0.040 | 3,266 | 0.076 | — | — | — |
+
+**Reading:**
+- Chemistry is consistently positive within each season, but weakly reliable per pair ($R\approx0.1$). That is why it is modelled through style vectors pooled over all of a player's pairs.
+- Pooled persistence is $\rho\approx0.4\pm0.15$: about half of it carries over to the next season.
+
+**Should old chemistry be forgotten?** Rolling harness, with style vectors estimated on the last $n$ training seasons only (individual effects on all of them), compared with all seasons:
+
+| Chemistry from | xG | Goals | Movers |
+|---|---|---|---|
+| Last 2 seasons | +0.0001 ± 0.0004 | +0.0000 ± 0.0012 | −0.0002 ± 0.0002 |
+| Last season | −0.0010 ± 0.0008 | −0.0019 ± 0.0022 | −0.0009 ± 0.0006 |
+
+Restricting to recent seasons does not help, and one season hurts. Chemistry is data-starved, so more data matters more than recency. The model keeps style vectors that are constant across seasons. For trades, this implies that a player's past chemistry with new linemates is an estimate from a few shared stints at best: it should be read with wide uncertainty.
+
 ## Final model (fitted Nov. 29, 2026, seasons 2021-22 to 2026-27)
 
 Estimates:
