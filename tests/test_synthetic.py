@@ -348,3 +348,13 @@ def test_optimize_improves_and_is_feasible(data):
     assert [nD(u) for u in opt.pp] == [nD(u) for u in d0.pp]
     cap = np.maximum(deploy.ceilings(d0.skaters(), pos, use), deploy.ice_time(base, d0).reindex(d0.skaters()))
     assert (deploy.ice_time(base, opt).reindex(cap.index) <= cap + 1e-9).all()
+
+
+def test_l1_cur_targets_current_season(data):
+    a = rapm.fit_ll(YRS)
+    b = rapm.fit_ll(YRS, l1_cur=1e3)
+    cur = (a.key % 10 == 2).values
+    da = np.abs(a.off.values - b.off.values)
+    assert da[cur].mean() > da[~cur].mean()
+    t, summ = evaluate.cv_l1_cur(seasons=(2023,), fracs=(0.5,), grid=(3e5, 1e4), verbose=False)
+    assert len(t) == 2 and np.isfinite(t.deviance).all() and summ.loc[3e5, "total"] == 0

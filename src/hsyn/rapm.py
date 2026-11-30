@@ -124,6 +124,18 @@ def prior_design(keys, info, center=AGE_CENTER):
     return A, r
 
 
+def scaled_transitions(keys, D, A=None, l1=L1, l1_cur=None):
+    """Own smoothing for the transitions INTO the last season of `keys` (the current season in-season):
+    rows of D (and A) whose later season is the last one are scaled by sqrt(l1_cur / l1), so that the penalty
+    is l1_cur ||beta_S - beta_{S-1} - a||^2 there and l1 elsewhere. Returns (D, A) unchanged if l1_cur is None."""
+    if l1_cur is None:
+        return D, A
+    pl, se = keys // 10, keys % 10
+    i = np.where(pl[1:] == pl[:-1])[0]
+    w = np.where(se[i + 1] == se.max(), np.sqrt(l1_cur / l1), 1.0)
+    return sp.diags(w) @ D, (None if A is None else w[:, None] * A)
+
+
 def penalty_prior(Q, nC, D, A, r, lam0, lam1):
     """Penalty for [beta_off, beta_dfn, context, (theta, m)_off, (theta, m)_dfn]:
     per block lam0 ||beta - m r||^2 + lam1 ||D beta - A theta||^2, context unpenalized."""
@@ -141,13 +153,14 @@ def penalty_prior(Q, nC, D, A, r, lam0, lam1):
                     [None, Bbx.T, None, None, Bxx]]).tocsr()
 
 
-def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None):
+def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None):
     """Log-link RAPM (penalized quasi-Poisson IRLS, penalty (mu0/3600) * P_add, carryover context).
 
     Effects are on the log scale: rate = mu0 exp(sum o_i - sum d_j + context). Returns DataFrame(key, off, dfn).
     upto: game-ID cutoff (games after it are ignored).
     info: meta.player_info -> prior with age drift and rookie mean (prior_design); the result then has attrs
     "prior" = dict(theta_off, m_off, theta_dfn, m_dfn).
+    l1_cur: smoothing of the transition into the last season (scaled_transitions); None = l1.
     """
     r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
@@ -156,11 +169,13 @@ def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None):
     if info is not None:
         A, rk = prior_design(keys, info)
         X = sp.hstack([X, sp.csr_matrix((X.shape[0], 2 * (A.shape[1] + 1)))]).tocsr()
+    else:
+        A = None
+    D, A = scaled_transitions(keys, diff_matrix(keys), A, l1, l1_cur)
     beta = np.zeros(X.shape[1])
     beta[ic] = np.log(Y.sum() / e.sum())
     mu0 = np.exp(beta[ic]) / 3600
-    Pl = mu0 * (penalty(Q, nC, diff_matrix(keys), l0, l1) if info is None
-                else penalty_prior(Q, nC, diff_matrix(keys), A, rk, l0, l1))
+    Pl = mu0 * (penalty(Q, nC, D, l0, l1) if info is None else penalty_prior(Q, nC, D, A, rk, l0, l1))
     for _ in range(n_iter):
         eta = X @ beta
         mu = e * np.exp(eta)

@@ -388,3 +388,69 @@ def calibration(BT, model, bins=10):
     tab = BT.groupby(pd.qcut(BT[model], bins), observed=True).agg(pred=(model, "mean"), obs=("y", "mean"),
                                                                     n=("y", "size"))
     return dict(slope=m.params.iloc[1], slope_se=m.bse.iloc[1], intercept=m.params.iloc[0]), tab
+
+
+# ----------------------------------------------------------------------------- in-season smoothing (l1_cur)
+
+def inseason_heldout(S, frac, l1_cur=None, info=None, chemistry=False, k=4, kappa=0.8):
+    """Held-out fit of the rest of season S from a model fitted on seasons <= S cut after a fraction `frac` of
+    S's games, with smoothing l1_cur on the transition into S (None = L1).
+
+    Player effects as in projections (project.inputs_inseason): season-S effect for players with games before the
+    cutoff, forecast from earlier seasons otherwise. On the 5v5 xG rows after the cutoff, the context (intercept,
+    home, zones, score, carryover) is refitted with the player part as a fixed offset, and the quasi-Poisson
+    deviance 2 sum [Y log(Y / mu) - (Y - mu)] is returned with the TOI (hours) and the number of rows."""
+    import scipy.sparse as sp
+    from .config import FIRST_SEASON
+    from .fm import _irls_offset
+    from .project import _forecast5, _season_slice
+    from .rows import context
+    games = np.sort(season_scores(S).index.values)
+    upto = int(games[int(frac * len(games)) - 1])
+    years = list(range(FIRST_SEASON, S + 1))
+    if chemistry:
+        m = fit_ll_fm(years, k=k, mu_rel=kappa, upto=upto, info=info, l1_cur=l1_cur)
+        eff5, U = m["eff"], m["U"]
+    else:
+        eff5, U = fit_ll(years, upto=upto, info=info, l1_cur=l1_cur), None
+    eff = pd.DataFrame(dict(off=_season_slice(eff5.key, eff5.off, S), dfn=_season_slice(eff5.key, eff5.dfn, S)))
+    eff = eff.combine_first(_forecast5(eff5, S, info))
+    r = load_ev2([S], "xg")
+    r = r[r.game > upto].reset_index(drop=True)
+    f = player_part(r, eff)
+    if U is not None:
+        f = f + synergy(r, U, np.ones(U.shape[1]))
+    C = sp.csr_matrix(context(r).values.astype(float))
+    e, Y = r.dur.values / 3600, r.y.values
+    b0 = np.zeros(C.shape[1])
+    b0[0] = np.log(Y.sum() / e.sum())
+    b = _irls_offset(C, Y, e, 1e-8 * sp.identity(C.shape[1]).tocsr(), f, b0)
+    mu = e * np.exp(C @ b + f)
+    dev = 2 * np.sum(np.where(Y > 0, Y * np.log(np.where(Y > 0, Y, 1) / mu), 0.0) - (Y - mu))
+    return dict(S=S, frac=frac, l1_cur=l1_cur if l1_cur is not None else L1, upto=upto,
+                deviance=float(dev), hours=float(e.sum()), rows=len(r))
+
+
+def cv_l1_cur(seasons=(2023, 2024, 2025), fracs=(0.25, 0.5), grid=(3e5, 1e5, 3e4, 1e4), info=None,
+              chemistry=False, verbose=True, cache_tag=None):
+    """Rolling-origin choice of the in-season smoothing l1_cur: held-out deviance of the rest of each season
+    (inseason_heldout) for every (season, cutoff fraction, l1_cur). Returns the long table and, per l1_cur, the
+    total deviance difference to l1_cur = L1 with its paired standard error over the (season, cutoff) cells."""
+    from .cache import memo
+    rows = []
+    for S in seasons:
+        for fr in fracs:
+            for l1c in grid:
+                t0 = time.time()
+                fn = lambda: inseason_heldout(S, fr, l1c, info, chemistry)
+                res = fn() if cache_tag is None else memo(f"l1cur_{cache_tag}_{S}_{fr}_{l1c:g}_{int(chemistry)}", fn)
+                rows.append(res)
+                if verbose:
+                    print(f"S={S} frac={fr} l1_cur={l1c:g}: dev/h {res['deviance'] / res['hours']:.5f} "
+                          f"({time.time() - t0:.0f}s)", flush=True)
+    t = pd.DataFrame(rows)
+    ref = t[t.l1_cur == L1].set_index(["S", "frac"]).deviance
+    t["d_dev"] = t.deviance - t.set_index(["S", "frac"]).index.map(ref).values
+    summ = t.groupby("l1_cur").d_dev.agg(total="sum", mean="mean", se=lambda x: x.std(ddof=1) / np.sqrt(len(x)),
+                                         n="size")
+    return t, summ
