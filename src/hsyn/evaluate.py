@@ -127,6 +127,21 @@ def ff_ll_prior(info):
     return ff
 
 
+def ff_llfm_recent(kappa, n_recent, k=4, info=None):
+    """Log link + chemistry where the style vectors come from the last n_recent training seasons only
+    (individual effects from all training seasons). Tests whether old chemistry should be forgotten."""
+    from .rapm import forecast_effects_prior
+
+    def ff(train, season):
+        m_all = fit_ll_fm(train, k=k, mu_rel=kappa, info=info)
+        U = m_all["U"] if n_recent >= len(train) else fit_ll_fm(train[-n_recent:], k=k, mu_rel=kappa, info=info)["U"]
+        eff = m_all["eff"]
+        fx = (forecast_effects_prior(eff, season, info, eff.attrs["prior"], L0, L1) if info is not None
+              else forecast_effects(eff, season, L0, L1))
+        return lambda r: player_part(r, fx) + synergy(r, U, np.ones(k))
+    return ff
+
+
 def ff_llfm_rel(kappa, k=4):
     """Log link + chemistry with mu_U = kappa x (k-th activation threshold of each origin)."""
     def ff(train, season):

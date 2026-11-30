@@ -203,7 +203,7 @@ def incidence(r):
 def pair_MB(B, v):
     """M_ij = sum over rows where i, j both attack (i != j) of v_r, for incidence matrix B."""
     M = (B.T @ sp.diags(v) @ B).tocsr()
-    M.setdiag(0)
+    M = (M - sp.diags(M.diagonal())).tocsr()            # zero the diagonal without changing the sparsity pattern
     M.eliminate_zeros()
     return M
 

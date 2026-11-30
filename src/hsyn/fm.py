@@ -267,5 +267,6 @@ def pair_persistence(years, l0=300.0, l1=3000.0, min_half=60.0, min_season=150.0
         w = 2 / (1 / j.t0 + 1 / j.t1)
         out.loc[s, "r_across"] = _wcorr(j.x0.values, j.x1.values, w.values) if len(j) > 10 else np.nan
         out.loc[s, "n_across"] = len(j)
-        out.loc[s, "rho"] = out.loc[s, "r_across"] / np.sqrt(out.loc[s, "R"] * out.loc[s + 1, "R"])
+        RR = out.loc[s, "R"] * out.loc[s + 1, "R"]
+        out.loc[s, "rho"] = out.loc[s, "r_across"] / np.sqrt(RR) if RR > 0 else np.nan
     return out
