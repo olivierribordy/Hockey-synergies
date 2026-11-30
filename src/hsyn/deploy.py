@@ -550,20 +550,22 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
     load = Counter({i: t5.get(i, 0.0) for i in dr})
 
     def units(us, shares, key):
-        """Units in order of share: holes filled by the most-used players, arrivals displace the lowest-ranked
-        member; nobody is placed beyond his ice-time ceiling."""
-        size = max((len(x) for x in us), default=0)
+        """Units in order of share, keeping each unit's F / D composition: a hole left by a departure is filled by
+        the most-used available player at the same position (any position if none fits); an arrival displaces
+        the lowest-ranked member at his position if he is used more. Nobody goes beyond his ice-time ceiling."""
         res = [None] * len(us)
         for k_ in np.argsort(-np.asarray(shares)):
             add = shares[k_] * base.T_PP
-            u = [i for i in us[k_] if i in dr]
             fits = lambda i: load[i] + add <= cap(i)
-            cand = sorted((i for i in dr if i not in u and fits(i)), key=lambda i: -rel(key)(i))
-            while len(u) < size and cand:                            # fill holes with the most-used
-                u.append(cand.pop(0))
-            for c in [c for c in cand if c in sk_in]:                # arrivals used more elsewhere displace
-                q = min((i for i in u if i not in sk_in), key=rel(key), default=None)
-                if q is not None and rel(key)(c) > rel(key)(q):
+            u = [i for i in us[k_] if i in dr]
+            holes = [pos.get(int(i)) for i in us[k_] if i not in dr]
+            for P in holes:                                          # fill holes, same position first
+                cand = sorted((i for i in dr if i not in u and fits(i)), key=lambda i: (pos.get(i) != P, -rel(key)(i)))
+                if cand:
+                    u.append(cand[0])
+            for c in sorted((c for c in sk_in if c in dr and c not in u and fits(c)), key=lambda i: -rel(key)(i)):
+                q = min((i for i in u if i not in sk_in and pos.get(i) == pos.get(c)), key=rel(key), default=None)
+                if q is not None and rel(key)(c) > rel(key)(q):     # arrivals used more elsewhere displace
                     u.remove(q); u.append(c)
             for i in u:
                 load[i] += add
