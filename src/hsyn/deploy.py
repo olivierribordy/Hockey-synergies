@@ -33,6 +33,7 @@ class Deployment:
     pk: list = field(default_factory=list)          # PK units (tuples of 3-4 skaters)
     pk_share: np.ndarray = None
     goalies: dict = field(default_factory=dict)     # goalie -> share of starts
+    coverage: dict = field(default_factory=dict)    # coach mode: share of the observed time the units account for
 
     def units5(self):
         """5v5 units (line + pair) and their time shares."""
@@ -127,12 +128,20 @@ def from_recent(base, team, pos):
             c[tuple(sorted(int(i) for i in u))] += d
         top = c.most_common(n)
         sh = np.array([v for _, v in top], float)
-        return [u for u, _ in top], (sh / sh.sum() if len(sh) else sh)
+        cov = sh.sum() / max(sum(c.values()), 1e-9)
+        return [u for u, _ in top], (sh / sh.sum() if len(sh) else sh), cov
 
-    pp, pp_s = units("off", atp, 2)
-    pk, pk_s = units("dfn", dtp, 2)
+    pp, pp_s, c_pp = units("off", atp, 2)
+    pk, pk_s, c_pk = units("dfn", dtp, 2)
     st = base.starts.loc[team] if team in base.starts.index.get_level_values(0) else pd.Series(dtype=float)
-    return Deployment(team, lines, ls_, pairs, ps_, pp, pp_s, pk, pk_s, {int(k): v for k, v in st.items()})
+    dressed, L, P = set(usedF) | set(usedD), set(lines), set(pairs)
+    for l in lines: dressed |= set(l)
+    for p_ in pairs: dressed |= set(p_)
+    cov = dict(skaters=sum(v for i, v in toi.items() if i in dressed) / sum(toi.values()),
+               lines=sum(v for k_, v in trios.items() if k_ in L) / sum(w),
+               pairs=sum(v for k_, v in pairs_c.items() if k_ in P) / sum(w),
+               pp=c_pp, pk=c_pk)
+    return Deployment(team, lines, ls_, pairs, ps_, pp, pp_s, pk, pk_s, {int(k): v for k, v in st.items()}, cov)
 
 
 # ----------------------------------------------------------------------------- strengths of a deployment
@@ -197,10 +206,15 @@ def check_coach(base, pos, teams=None):
     """Per team: strengths from its coach deployment (_dep) vs TeamModel's stint-based strengths (_obs), and
     dGD = GD_per_game with the coach deployment minus the factual GD_per_game."""
     rows, gd0 = {}, base.rating().GD_per_game
+    gd = lambda st, t: with_deployment(base, None, st, team=t).rating().GD_per_game[t] - gd0[t]
     for t in (teams or base.teams):
-        st = strengths(base, from_recent(base, t, pos))
+        dep = from_recent(base, t, pos)
+        st = strengths(base, dep)
         row = {f"{k}_dep": st.get(k, np.nan) for k in ("O5", "D5", "OP", "DP", "F", "G")}
         row.update({f"{k}_obs": getattr(base, k).get(t) for k in ("O5", "D5", "OP", "DP", "F", "G")})
-        row["dGD"] = with_deployment(base, None, st, team=t).rating().GD_per_game[t] - gd0[t]
+        row["dGD"] = gd(st, t)
+        for grp in (("O5",), ("D5",), ("OP",), ("DP",), ("F",), ("G",), ("PD", "PT")):   # one component at a time
+            row["dGD_" + "+".join(grp)] = gd({k: st[k] for k in grp if k in st}, t)
+        row.update({"cov_" + k: v for k, v in dep.coverage.items()})
         rows[t] = row
     return pd.DataFrame(rows).T.astype(float)
