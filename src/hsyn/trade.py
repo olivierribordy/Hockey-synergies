@@ -105,14 +105,16 @@ KEYS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
 
 
 def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=None, dressed=None, use=None,
-                 limits=None):
+                 limits=None, unavailable=None, mode="coach", n_restarts=4, keep_composition=True):
     """Effect of roster changes `moves` = {team: dict(out=[ids], in=[ids])} (any numbers, any positions).
 
     Each team is redeployed in coach mode (deploy.redeploy: dressing to 12F / 6D, rank cascade into lines,
     pairs, PP / PK units, goalie starts; replacement-level call-ups if the roster is short). Strengths are anchored on the factual ones:
         s_trade = s_obs + [s_dep(after) - s_dep(before)],
     so only the change in deployment counts, not the level gap between the stylized and actual deployment.
-    `dressed` = {team: set of skaters} imposes dressing decisions.
+    `dressed` = {team: set of skaters} imposes dressing decisions; `unavailable` = {team: [ids]} (injuries).
+    mode='optimal': after the coach redeployment, lines / pairs / units are re-optimized (deploy.optimize) --
+    the trade's value if the coach deployed the new roster as well as the model can.
 
     Returns dict(model, teams = rating changes, deployments = {team: (before, after)}, sim if st0 / fut)."""
     use = deploy.usage(base, pos) if use is None else use
@@ -121,7 +123,11 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
     for T, mv in moves.items():
         before = deploy.from_recent(base, T, pos)
         after = deploy.redeploy(base, T, pos, mv.get("out", ()), mv.get("in", ()),
-                                dressed=(dressed or {}).get(T), use=use, before=before, limits=limits)
+                                dressed=(dressed or {}).get(T), use=use, before=before, limits=limits,
+                                unavailable=(unavailable or {}).get(T, ()))
+        if mode == "optimal":
+            after = deploy.optimize(base, after, pos, use, limits, keep_composition, n_restarts, seed,
+                                    dep_ref=before, br=br)[0]
         sb, sa = deploy.strengths(br, before), deploy.strengths(br, after)
         st = {}
         for k in KEYS:

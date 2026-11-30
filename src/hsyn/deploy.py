@@ -483,13 +483,13 @@ def recent_skaters(base, team, k=5):
     return out
 
 
-def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=None, before=None, k_pool=5,
-             limits=None):
+def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=None, before=None, k_pool=3,
+             limits=None, unavailable=()):
     """Coach deployment of `team` after skaters / goalies `out` leave and `inc` arrive (rank cascade).
 
     Dressing: the last-game lineup minus `out` plus `inc` (or `dressed` if given), completed / trimmed to n_F
     forwards and n_D defensemen by model value o_i + d_i, from the skaters who played for the team in its last
-    k_pool games (no injury data: a player hurt since then may still be called up -- impose `dressed` if so).
+    k_pool games, minus `unavailable` (no injury data: list injured players there, or impose `dressed`).
     Slotting: by 5v5 (PP / PK) minutes per game relative to the player's own team at his position.
     PP / PK: nobody goes beyond his ice-time ceiling min(Tmax_pos - other_i, T_old_i + Delta_pos), with T_old his
     current 5v5 + PP + PK minutes per game and limits = toi_limits(...) (default TOI_LIMITS).
@@ -501,8 +501,9 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
     out, inc = {int(i) for i in out}, [int(i) for i in inc]
     sk_in = [i for i in inc if pos.get(i) in ("F", "D")]
     g_in = [i for i in inc if pos.get(i) == "G"]
-    pool = (set(use.index[use.team == team]) & recent_skaters(base, team, k_pool)) - out
-    dr = (set(before.skaters()) - out) | set(sk_in) if dressed is None else {int(i) for i in dressed}
+    unav = {int(i) for i in unavailable}
+    pool = (set(use.index[use.team == team]) & recent_skaters(base, team, k_pool)) - out - unav
+    dr = ((set(before.skaters()) - out - unav) | set(sk_in)) if dressed is None else {int(i) for i in dressed}
     avail = {P: [i for i in dr | pool if pos.get(i) == P] for P in ("F", "D")}
     tgt = {"F": min(n_F, len(avail["F"])), "D": min(n_D, len(avail["D"]))}
     gap = n_F + n_D - tgt["F"] - tgt["D"]                            # short at one position: dress an extra
@@ -584,3 +585,157 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
     return Deployment(team, lines, before.line_share[:len(lines)] / before.line_share[:len(lines)].sum(),
                       pairs, before.pair_share[:len(pairs)] / before.pair_share[:len(pairs)].sum(),
                       pp, before.pp_share, pk, before.pk_share, gl)
+
+
+# ----------------------------------------------------------------------------- optimal mode
+
+def ice_time(base, dep):
+    """5v5 + PP + PK minutes per game of every player of deployment `dep`."""
+    t = dep.toi5(base.ls["T5"]).to_dict()
+    for us, sh in ((dep.pp, dep.pp_share), (dep.pk, dep.pk_share)):
+        for u, s_ in zip(us, sh):
+            for i in u:
+                t[i] = t.get(i, 0.0) + s_ * base.T_PP
+    return pd.Series(t, dtype=float)
+
+
+def ceilings(players, pos, use, limits=None):
+    """Ice-time ceilings C_i = min(Tmax_pos - other_i, T_old_i + Delta_pos) (minutes per game; inf if unknown)."""
+    limits = TOI_LIMITS if limits is None else limits
+    old = use.ev + use.pp + use.pk
+    other = (use["all"] - old).clip(lower=0)
+    out = {}
+    for i in players:
+        P = pos.get(int(i))
+        out[i] = (np.inf if is_repl(i) or P not in ("F", "D") or i not in old.index
+                  else min(limits["tmax"][P] - other[i], old[i] + limits["delta"][P]))
+    return pd.Series(out, dtype=float)
+
+
+def _gd(base, st, team):
+    """Expected GD per game of `team` with strengths st against the league-average team, neutral ice."""
+    m = with_deployment(base, None, st, team=team)
+    h1, a1 = m.lam(team, "__AVG__")
+    h2, a2 = m.lam("__AVG__", team)
+    return 0.5 * ((h1 - a1) + (a2 - h2))
+
+
+def anchored(base, br, dep, dep_ref, team=None, s_ref=None):
+    """Strengths of `dep` anchored on base's factual strengths, relative to the reference deployment dep_ref:
+    s_obs + s(dep) - s(dep_ref) (ratios for F, G, PD, PT). br: base with replacement players."""
+    team = dep.team if team is None else team
+    sa, sb = strengths(br, dep), (strengths(br, dep_ref) if s_ref is None else s_ref)
+    st = {}
+    for k in ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT"):
+        obs = getattr(base, k, None)
+        if obs is not None and k in sa and k in sb:
+            st[k] = obs[team] + (sa[k] - sb[k]) if k in ("O5", "D5", "OP", "DP") else obs[team] * sa[k] / sb[k]
+    return st
+
+
+def optimize(base, dep0, pos, use=None, limits=None, keep_composition=True, n_restarts=4, seed=0,
+             dep_ref=None, br=None, max_pass=50):
+    """'Optimal' deployment: the lines, pairs, slot order and PP / PK units of dep0's dressed players that maximize
+    the team's expected GD per game (anchored, see `anchored`), with dep0's slot shares, unit sizes, goalies and
+    (if keep_composition) the F / D composition of every unit held fixed, and every player within his ice-time
+    ceiling (or his dep0 ice time if higher). Local search by swaps (between lines, between pairs, of whole lines /
+    pairs, of a unit member with a non-member), first improvement in random order, from dep0 and n_restarts
+    random perturbations of it. Returns (best deployment, GD, GD of dep0)."""
+    use = usage(base, pos) if use is None else use
+    br = with_replacement(base, use) if br is None else br
+    dep_ref = dep0 if dep_ref is None else dep_ref
+    team, rng = dep0.team, np.random.default_rng(seed)
+    cap = np.maximum(ceilings(dep0.skaters(), pos, use, limits), ice_time(base, dep0).reindex(dep0.skaters()).fillna(0))
+    dressed = dep0.skaters()
+    Ds = {i for i in dressed if any(i in p for p in dep0.pairs)}
+    s_ref = strengths(br, dep_ref)
+
+    def build(L, P, PP, PK):
+        return Deployment(team, [tuple(x) for x in L], dep0.line_share, [tuple(x) for x in P], dep0.pair_share,
+                          [tuple(x) for x in PP], dep0.pp_share, [tuple(x) for x in PK], dep0.pk_share, dep0.goalies)
+
+    def value(d):
+        t = ice_time(base, d)
+        if (t.reindex(cap.index).fillna(0) > cap + 1e-9).any():
+            return -np.inf
+        return _gd(base, anchored(base, br, d, dep_ref, s_ref=s_ref), team)
+
+    def moves(L, P, PP, PK):
+        out = []
+        for a in range(len(L)):
+            for b in range(a + 1, len(L)):
+                out.append(("lineswap", a, b))
+                out += [("F", a, i, b, j) for i in range(3) for j in range(3)]
+        for a in range(len(P)):
+            for b in range(a + 1, len(P)):
+                out.append(("pairswap", a, b))
+                out += [("D", a, i, b, j) for i in range(2) for j in range(2)]
+        for name, U in (("PP", PP), ("PK", PK)):
+            for k, u in enumerate(U):
+                for i, x in enumerate(u):
+                    for y in dressed:
+                        if y not in u and (not keep_composition or ((x in Ds) == (y in Ds))):
+                            out.append((name, k, i, y))
+        return out
+
+    def apply(m, L, P, PP, PK):
+        L, P, PP, PK = [list(x) for x in L], [list(x) for x in P], [list(x) for x in PP], [list(x) for x in PK]
+        if m[0] == "lineswap":
+            L[m[1]], L[m[2]] = L[m[2]], L[m[1]]
+        elif m[0] == "pairswap":
+            P[m[1]], P[m[2]] = P[m[2]], P[m[1]]
+        elif m[0] in ("F", "D"):
+            G = L if m[0] == "F" else P
+            _, a, i, b, j = m
+            G[a][i], G[b][j] = G[b][j], G[a][i]
+        else:
+            U = PP if m[0] == "PP" else PK
+            if m[3] in U[m[1]]:
+                return None                                          # stale move
+            U[m[1]][m[2]] = m[3]
+        return L, P, PP, PK
+
+    def local(L, P, PP, PK):
+        v = value(build(L, P, PP, PK))
+        for _ in range(max_pass):
+            improved = False
+            ms = moves(L, P, PP, PK)
+            for k in rng.permutation(len(ms)):
+                cand = apply(ms[k], L, P, PP, PK)
+                if cand is None:
+                    continue
+                vc = value(build(*cand))
+                if vc > v + 1e-9:
+                    (L, P, PP, PK), v, improved = cand, vc, True
+            if not improved:
+                break
+        return (L, P, PP, PK), v
+
+    start = ([list(x) for x in dep0.lines], [list(x) for x in dep0.pairs],
+             [list(x) for x in dep0.pp], [list(x) for x in dep0.pk])
+    v0 = value(build(*start))
+    best, vb = local(*start)
+    for _ in range(n_restarts):                                       # random perturbations (kicks)
+        cur = best
+        for _ in range(4):
+            ms = moves(*cur)
+            cur = apply(ms[rng.integers(len(ms))], *cur) or cur
+        if value(build(*cur)) == -np.inf:
+            continue
+        cand, vc = local(*cur)
+        if vc > vb:
+            best, vb = cand, vc
+    return build(*best), vb, v0
+
+
+def coaching_gap(base, team, pos, use=None, limits=None, keep_composition=True, n_restarts=4, seed=0, dep=None):
+    """Expected GD per game gained by the optimal deployment of `team`'s current dressed players over its coach
+    deployment, with the change of each strength component (log scale: difference; ratio scale: ratio).
+    An upper bound: the search exploits estimation noise in the effects (winner's curse)."""
+    use = usage(base, pos) if use is None else use
+    br = with_replacement(base, use)
+    d0 = from_recent(base, team, pos) if dep is None else dep
+    opt, v, v0 = optimize(base, d0, pos, use, limits, keep_composition, n_restarts, seed, br=br)
+    sa, sb = strengths(br, opt), strengths(br, d0)
+    comp = {k: (sa[k] - sb[k]) if k in ("O5", "D5", "OP", "DP") else sa[k] / sb[k] for k in sa}
+    return dict(coach=d0, optimal=opt, gd_coach=v0, gd_optimal=v, gap=v - v0, components=comp)

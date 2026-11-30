@@ -327,3 +327,24 @@ def test_units_keep_composition(data):
     b, a = trade.roster_trade(base, {"T1": {"in": [dd2]}}, pos)["deployments"]["T1"]
     nD = lambda u: sum(pos.get(int(i)) == "D" for i in u)
     assert [nD(u) for u in a.pp] == [nD(u) for u in b.pp] and [nD(u) for u in a.pk] == [nD(u) for u in b.pk]
+
+
+def test_optimize_improves_and_is_feasible(data):
+    from hsyn import deploy, penalties
+    pos = meta.positions(YRS)
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    inp = project.inputs_final(2023, m, special.fit_pp(YRS, m["eff"]), ff, penalties.fit_all(YRS, pos), pos)
+    base = project.TeamModel(2023, inp, meta.season_scores(2023), s)
+    use = deploy.usage(base, pos)
+    g = deploy.coaching_gap(base, "T1", pos, use=use, n_restarts=0)
+    assert g["gap"] >= 0
+    opt, d0 = g["optimal"], g["coach"]
+    assert sorted(opt.skaters()) == sorted(d0.skaters())
+    assert all(len(set(u)) == len(u) for u in opt.pp + opt.pk)
+    nD = lambda u: sum(pos.get(int(i)) == "D" for i in u)
+    assert [nD(u) for u in opt.pp] == [nD(u) for u in d0.pp]
+    cap = np.maximum(deploy.ceilings(d0.skaters(), pos, use), deploy.ice_time(base, d0).reindex(d0.skaters()))
+    assert (deploy.ice_time(base, opt).reindex(cap.index) <= cap + 1e-9).all()
