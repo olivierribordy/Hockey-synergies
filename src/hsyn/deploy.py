@@ -83,9 +83,25 @@ def _greedy_groups(counter, n_groups, size):
     return out, used
 
 
-def from_recent(base, team, pos):
+def last_lineup(base, team):
+    """Skaters `team` dressed in its last recent game (5v5 stints)."""
+    r = base.r
+    at, dt = base._att_def(r)
+    gl = max(base.recent.get(team, ()), default=None)
+    out = set()
+    for col, side in (("off", at), ("dfn", dt)):
+        for u in r[col].values[(side == team) & (r.game.values == gl)]:
+            out |= {int(i) for i in u}
+    return out
+
+
+def from_recent(base, team, pos, lineup="usage", n_pp=2, n_pk=2):
     """'Coach' deployment of `team` reconstructed from its recent games in the factual model `base`:
-    the most-used trios / pairs / PP / PK units, with shares from the players' 5v5 time."""
+    the most-used trios / pairs / PP / PK units, with shares from the players' 5v5 time per game played.
+    lineup  'usage' : the players of the most-used trios and pairs (the core, as if everyone were available);
+            'last'  : the skaters dressed in the last game;
+            iterable of player IDs: an imposed set of dressed skaters (e.g. after a trade).
+    Units are built only from dressed players; incomplete lines / pairs are filled by recent TOI."""
     r, rp = base.r, base.rp
     at, dt = base._att_def(r)
     g = r.game.values
@@ -111,16 +127,25 @@ def from_recent(base, team, pos):
             pairs_c[D] += d
         for i in sk:
             toi[int(i)] += d
+    dressed = None if isinstance(lineup, str) and lineup == "usage" else \
+        (last_lineup(base, team) if isinstance(lineup, str) and lineup == "last" else {int(i) for i in lineup})
+    if dressed is not None:
+        trios = Counter({k_: v for k_, v in trios.items() if set(k_) <= dressed})
+        pairs_c = Counter({k_: v for k_, v in pairs_c.items() if set(k_) <= dressed})
+        for i in dressed:                                    # imposed players with no recent time with the team
+            toi.setdefault(i, 0.0)
     lines, usedF = _greedy_groups(trios, 4, 3)
     pairs, usedD = _greedy_groups(pairs_c, 3, 2)
     # fill incomplete lines / pairs with the most-used remaining players
-    restF = [i for i, _ in toi.most_common() if pos.get(i) == "F" and i not in usedF]
-    restD = [i for i, _ in toi.most_common() if pos.get(i) == "D" and i not in usedD]
+    ok = (lambda i: True) if dressed is None else (lambda i: i in dressed)
+    restF = [i for i, _ in toi.most_common() if pos.get(i) == "F" and i not in usedF and ok(i)]
+    restD = [i for i, _ in toi.most_common() if pos.get(i) == "D" and i not in usedD and ok(i)]
     while len(lines) < 4 and len(restF) >= 3:
         lines.append(tuple(restF[:3])); restF = restF[3:]
     while len(pairs) < 3 and len(restD) >= 2:
         pairs.append(tuple(restD[:2])); restD = restD[2:]
-    tpg = lambda i: toi[i] / max(len(gpl.get(i, ())), 1)             # 5v5 TOI per game played
+    mtpg = np.mean([toi[i] / len(gpl[i]) for i in gpl]) if gpl else 1.0
+    tpg = lambda i: toi[i] / len(gpl[i]) if gpl.get(i) else mtpg      # 5v5 TOI per game played (new: mean)
     ls_ = np.array([np.mean([tpg(i) for i in l]) for l in lines]); ls_ /= ls_.sum()
     ps_ = np.array([np.mean([tpg(i) for i in p]) for p in pairs]); ps_ /= ps_.sum()
     o = np.argsort(-ls_); lines, ls_ = [lines[i] for i in o], ls_[o]
@@ -134,18 +159,21 @@ def from_recent(base, team, pos):
         c = Counter()
         for u, d in zip(rp[col].values[m], rp.dur.values[m]):
             c[tuple(sorted(int(i) for i in u))] += d
+        tot = max(sum(c.values()), 1e-9)
+        if dressed is not None:
+            c = Counter({k_: v for k_, v in c.items() if set(k_) <= dressed})
         top = c.most_common(n)
         sh = np.array([v for _, v in top], float)
-        cov = sh.sum() / max(sum(c.values()), 1e-9)
+        cov = sh.sum() / tot
         return [u for u, _ in top], (sh / sh.sum() if len(sh) else sh), cov
 
-    pp, pp_s, c_pp = units("off", atp, 2)
-    pk, pk_s, c_pk = units("dfn", dtp, 2)
+    pp, pp_s, c_pp = units("off", atp, n_pp)
+    pk, pk_s, c_pk = units("dfn", dtp, n_pk)
     st = base.starts.loc[team] if team in base.starts.index.get_level_values(0) else pd.Series(dtype=float)
-    dressed, L, P = set(usedF) | set(usedD), set(lines), set(pairs)
-    for l in lines: dressed |= set(l)
-    for p_ in pairs: dressed |= set(p_)
-    cov = dict(skaters=sum(v for i, v in toi.items() if i in dressed) / sum(toi.values()),
+    on, L, P = set(), set(lines), set(pairs)
+    for u in lines + pairs:
+        on |= set(u)
+    cov = dict(skaters=sum(v for i, v in toi.items() if i in on) / sum(toi.values()),
                lines=sum(v for k_, v in trios.items() if k_ in L) / sum(w),
                pairs=sum(v for k_, v in pairs_c.items() if k_ in P) / sum(w),
                pp=c_pp, pk=c_pk)
@@ -280,13 +308,13 @@ def decompose_coach(base, dep):
     return out
 
 
-def check_coach(base, pos, teams=None):
+def check_coach(base, pos, teams=None, **kw):
     """Per team: strengths from its coach deployment (_dep) vs TeamModel's stint-based strengths (_obs), and
     dGD = GD_per_game with the coach deployment minus the factual GD_per_game."""
     rows, gd0 = {}, base.rating().GD_per_game
     gd = lambda st, t: with_deployment(base, None, st, team=t).rating().GD_per_game[t] - gd0[t]
     for t in (teams or base.teams):
-        dep = from_recent(base, t, pos)
+        dep = from_recent(base, t, pos, **kw)
         st = strengths(base, dep)
         row = {f"{k}_dep": st.get(k, np.nan) for k in ("O5", "D5", "OP", "DP", "F", "G")}
         row.update({f"{k}_obs": getattr(base, k).get(t) for k in ("O5", "D5", "OP", "DP", "F", "G")})

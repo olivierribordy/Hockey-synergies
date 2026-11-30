@@ -245,3 +245,20 @@ def test_rake_matches_targets():
     w2 = deploy._rake(units, w, tgt, n_iter=500)
     A = np.array([[p in u for p in range(8)] for u in units], float)
     assert np.allclose(w2 @ A, 3 / 8, atol=1e-3)
+
+
+def test_deployment_lineups(data):
+    from hsyn import deploy, penalties
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    pos = meta.positions(YRS)
+    inp = project.inputs_final(2023, m, special.fit_pp(YRS, m["eff"]), ff, penalties.fit_all(YRS, pos), pos)
+    base = project.TeamModel(2023, inp, meta.season_scores(2023), s)
+    last = deploy.last_lineup(base, "T1")
+    dep = deploy.from_recent(base, "T1", pos, lineup="last")
+    assert set(dep.skaters()) <= last and len(dep.skaters()) == 18
+    out = sorted(last)[0]
+    dep2 = deploy.from_recent(base, "T1", pos, lineup=last - {out} | set(dep.skaters()) - {out})
+    assert out not in dep2.skaters()
