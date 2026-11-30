@@ -95,7 +95,7 @@ def last_lineup(base, team):
     return out
 
 
-def from_recent(base, team, pos, lineup="usage", n_pp=2, n_pk=2):
+def from_recent(base, team, pos, lineup="last", n_pp=4, n_pk=4):
     """'Coach' deployment of `team` reconstructed from its recent games in the factual model `base`:
     the most-used trios / pairs / PP / PK units, with shares from the players' 5v5 time per game played.
     lineup  'usage' : the players of the most-used trios and pairs (the core, as if everyone were available);
