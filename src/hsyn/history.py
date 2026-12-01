@@ -244,3 +244,26 @@ def summarize(v, target="obs_x", modes=("coach",)):
         res[mode] = dict(slope=fit.params[1], slope_se=fit.bse[1], sd_pred=np.sqrt(np.cov(x, aweights=w)),
                          d_mse=np.average(d, weights=w), d_mse_se=np.sqrt(np.cov(d, aweights=w) / len(d)), n=len(v))
     return pd.DataFrame(res).T
+
+
+def explain(ev_row, pos, s, names, info=None, limits=None, chemistry=False, cache_tag=None, n_grid=6, mode="coach"):
+    """Rebuild one event at its cutoff and show where the predicted change comes from: per team the change of each
+    strength component, who is dressed / scratched before and after, and the deployments (describe tables)."""
+    from .cache import memo
+    from .project import TeamModel, inputs_inseason
+    S, c = ev_row.season, ev_row.cutoff
+    u = [x for x in _fit_grid(S, n_grid) if x <= c][-1]
+    fn = lambda: inputs_inseason(S, s, u, chemistry=chemistry, pos=pos, info=info)
+    inp = fn() if cache_tag is None else memo(f"hist_inp_{cache_tag}_{S}_{u}_{int(chemistry)}", fn)
+    sc = season_scores(S)
+    base = TeamModel(S, inp, sc[sc.index <= c], s)
+    use = deploy.usage(base, pos)
+    res = trade.roster_trade(base, ev_row.moves, pos, use=use, limits=limits, mode=mode)
+    nm = lambda ids: sorted(names.get(int(i), str(i)) for i in ids)
+    out = {}
+    for T, (b, a) in res["deployments"].items():
+        sb, sa = set(b.skaters()), set(a.skaters())
+        out[T] = dict(scratched=nm(sb - sa - set(ev_row.moves[T]["out"])),
+                      dressed_from_press_box=nm(sa - sb - set(ev_row.moves[T]["in"])),
+                      before=b.describe(names), after=a.describe(names))
+    return res["teams"], out
