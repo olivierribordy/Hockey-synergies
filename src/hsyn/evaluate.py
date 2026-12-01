@@ -454,3 +454,61 @@ def cv_l1_cur(seasons=(2023, 2024, 2025), fracs=(0.25, 0.5), grid=(3e5, 1e5, 3e4
     summ = t.groupby("l1_cur").d_dev.agg(total="sum", mean="mean", se=lambda x: x.std(ddof=1) / np.sqrt(len(x)),
                                          n="size")
     return t, summ
+
+
+# ----------------------------------------------------------------------------- optimal deployment: honest gap
+
+def optimizer_split(S, finfit, penfit, pos, s, teams=None, info=None, chemistry=True, k=4, kappa=0.8,
+                    l_pp=(L_PP,), limits=None, keep_composition=True, n_restarts=1, seed=0, cache_tag=None,
+                    verbose=True):
+    """Split-sample test of the optimal deployment mode (winner's curse).
+
+    5v5 and PP / PK effects are fitted twice, on the even and on the odd game IDs (all seasons; finishing,
+    goalies and penalty rates from the full fits finfit / penfit). For each half h and team: the coach
+    deployment d0 (from the actual recent games), the deployment optimized with half h's effects, and its gain
+    over d0 evaluated with half h's effects (in-sample, inflated by the search) and with the OTHER half's
+    effects (honest: independent noise). For each PP / PK penalty pair in l_pp. Returns the per-team table."""
+    from . import deploy
+    from .cache import memo
+    from .config import FIRST_SEASON
+    from .project import TeamModel, inputs_final
+    from .rows import fit_games
+    years = list(range(FIRST_SEASON, S + 1))
+    played = season_scores(S)
+
+    def fit5(h):
+        with fit_games(lambda g: g % 2 == h):
+            if chemistry:
+                return fit_ll_fm(years, k=k, mu_rel=kappa, info=info)
+            return dict(eff=fit_ll(years, info=info), U=None)
+
+    def fitpp(h, eff, lp):
+        with fit_games(lambda g: g % 2 == h):
+            return fit_pp(years, eff, *lp)
+
+    out = []
+    for lp in l_pp:
+        bases = {}
+        for h in (0, 1):
+            m5 = fit5(h) if cache_tag is None else memo(f"split5_{cache_tag}_{S}_{h}_{int(chemistry)}", fit5, h)
+            pp = (fitpp(h, m5["eff"], lp) if cache_tag is None
+                  else memo(f"splitpp_{cache_tag}_{S}_{h}_{int(chemistry)}_{lp[0]:g}_{lp[1]:g}", fitpp, h, m5["eff"], lp))
+            if m5["U"] is None:
+                m5 = dict(m5, U=pd.DataFrame(np.zeros((0, k))))       # no chemistry: zero synergy
+            bases[h] = TeamModel(S, inputs_final(S, m5, pp, finfit, penfit, pos), played, s)
+        use = deploy.usage(bases[0], pos)
+        brs = {h: deploy.with_replacement(bases[h], use) for h in (0, 1)}
+        for T in (teams or bases[0].teams):
+            d0 = deploy.from_recent(bases[0], T, pos)
+            for h in (0, 1):
+                t0 = time.time()
+                opt, v_in, v0_in = deploy.optimize(bases[h], d0, pos, use, limits, keep_composition, n_restarts,
+                                                   seed, br=brs[h])
+                o = 1 - h
+                v_out = deploy._gd(bases[o], deploy.anchored(bases[o], brs[o], opt, d0), T)
+                v0_out = deploy._gd(bases[o], deploy.anchored(bases[o], brs[o], d0, d0), T)
+                out.append(dict(l_pp=lp, team=T, half=h, gap_in=v_in - v0_in, gap_out=v_out - v0_out))
+                if verbose:
+                    print(f"l_pp={lp} {T} half {h}: in {v_in - v0_in:+.3f}  out {v_out - v0_out:+.3f} "
+                          f"({time.time() - t0:.0f}s)", flush=True)
+    return pd.DataFrame(out)

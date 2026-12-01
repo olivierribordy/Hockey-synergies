@@ -358,3 +358,17 @@ def test_l1_cur_targets_current_season(data):
     assert da[cur].mean() > da[~cur].mean()
     t, summ = evaluate.cv_l1_cur(seasons=(2023,), fracs=(0.5,), grid=(3e5, 1e4), verbose=False)
     assert len(t) == 2 and np.isfinite(t.deviance).all() and summ.loc[3e5, "total"] == 0
+
+
+def test_fit_games_filter_and_optimizer_split(data):
+    from hsyn import penalties
+    with rows.fit_games(lambda g: g % 2 == 0):
+        r = rows.load_ev2(YRS)
+    assert (r.game % 2 == 0).all() and len(rows.load_ev2(YRS)) > len(r)
+    pos = meta.positions(YRS)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    res = evaluate.optimizer_split(2023, ff, penalties.fit_all(YRS, pos), pos, s, teams=["T1"], chemistry=False,
+                                   n_restarts=0, verbose=False)
+    assert len(res) == 2 and (res.gap_in >= 0).all() and np.isfinite(res.gap_out).all()

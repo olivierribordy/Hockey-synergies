@@ -69,6 +69,31 @@ def pp_carry(st, window=20, min_len=10):
     return st
 
 
+_GAME_FILTER = None
+
+
+class fit_games:
+    """Context manager: while active, load_ev2 / load_pp keep only the games g with keep(g) True
+    (e.g. keep = lambda g: g % 2 == 0 for split-sample fits). Deployment code should be run outside it."""
+    def __init__(self, keep):
+        self.keep = keep
+
+    def __enter__(self):
+        global _GAME_FILTER
+        self.prev, _GAME_FILTER = _GAME_FILTER, self.keep
+        return self
+
+    def __exit__(self, *a):
+        global _GAME_FILTER
+        _GAME_FILTER = self.prev
+
+
+def _filter_games(st):
+    if _GAME_FILTER is None:
+        return st
+    return st[np.asarray(_GAME_FILTER(st.game.values), bool)].reset_index(drop=True)
+
+
 def load_ev2(years, target="xg", window=20, upto=None):
     """load_ev rows plus post_pp / post_pk carryover flags (attacking team's view).
 
@@ -82,6 +107,7 @@ def load_ev2(years, target="xg", window=20, upto=None):
     st = pd.concat(S, ignore_index=True)
     if upto is not None:
         st = st[st.game <= upto].reset_index(drop=True)     # games after the cutoff are dropped
+    st = _filter_games(st)
     zs = st.zs.fillna("F")
     common = dict(dur=st.dur, season=st.season, game=st.game)
     rh = pd.DataFrame(dict(off=st.H, dfn=st.A, y=st[f"{target}H"], home=1, zs=zs, sc=st.score.clip(-2, 2),
@@ -107,6 +133,7 @@ def load_pp(years, target="xg", upto=None):
     st = pd.concat(S, ignore_index=True)
     if upto is not None:
         st = st[st.game <= upto].reset_index(drop=True)     # games after the cutoff are dropped
+    st = _filter_games(st)
     h = (st.nH > st.nA).values                                # home team on the power play
     zs = st.zs.fillna("F")
     r = pd.DataFrame(dict(
