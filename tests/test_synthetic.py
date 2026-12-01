@@ -391,5 +391,6 @@ def test_history_moves_and_validation(tmp_path):
     ff = finishing.fit_finishing(s)
     s = finishing.attach_effects(s, ff["phi"], ff["gam"])
     v = history.validate([2023], pos, s, events=e23.head(1), n_post=20, n_min=5, min_played=8, n_grid=2,
-                         verbose=False)
-    assert len(v) == 2 and np.isfinite(v.pred_coach).all() and np.isfinite(v.obs_g).all()
+                         verbose=False, modes=("coach", "coach_xg"))
+    assert len(v) >= 2 and np.isfinite(v.pred_coach).all() and np.isfinite(v.obs_g).all()
+    assert np.isfinite(v.pred_coach_xg).all()

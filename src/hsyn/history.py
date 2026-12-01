@@ -161,13 +161,19 @@ def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30
                 base = TeamModel(S, inp, played, s)
                 use = deploy.usage(base, pos)
                 models = {}
-                for mode in modes:
+                for mode in {m_.replace("_xg", "") for m_ in modes}:
                     try:
                         models[mode] = trade.roster_trade(base, e.moves, pos, use=use, limits=limits, mode=mode,
                                                           n_restarts=n_restarts)["model"]
                     except Exception as err:                   # unusual roster (e.g. no data for a player)
                         if verbose:
                             print(f"  skip {S} {e.teams} {mode}: {err}")
+                for mode in [m_ for m_ in modes if m_.endswith("_xg") and m_[:-3] in models]:
+                    m = models[m_ := mode[:-3]]                # finishing and goaltending kept at status quo:
+                    for T in e.moves:                          # the part of the change that xG can see
+                        m = deploy.with_deployment(m, None, {"F": base.F[T], "G": base.G[T]}, team=T)
+                    models[mode] = m
+                models = {k: m for k, m in models.items() if k in modes}
                 rows = []
                 for T, mv in e.moves.items():
                     post = sc[(sc.index > c) & ((sc.home == T) | (sc.away == T))].head(n_post)
