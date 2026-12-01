@@ -169,7 +169,7 @@ def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30
                         if verbose:
                             print(f"  skip {S} {e.teams} {mode}: {err}")
                 for mode in [m_ for m_ in modes if m_.endswith("_xg") and m_[:-3] in models]:
-                    m = models[m_ := mode[:-3]]                # finishing and goaltending kept at status quo:
+                    m = models[mode[:-3]]                      # finishing and goaltending kept at status quo:
                     for T in e.moves:                          # the part of the change that xG can see
                         m = deploy.with_deployment(m, None, {"F": base.F[T], "G": base.G[T]}, team=T)
                     models[mode] = m
