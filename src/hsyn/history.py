@@ -115,7 +115,7 @@ def _merge_simultaneous(ev):
 
 # ----------------------------------------------------------------------------- validation
 
-LOGIC = 2          # version of the redeployment logic, part of the per-event cache key
+LOGIC = 3          # version of the redeployment logic, part of the per-event cache key
 
 def _fit_grid(S, n=6):
     """Cutoffs (game IDs) of the refits: quantiles 1/(n+1) ... n/(n+1) of season S's games."""

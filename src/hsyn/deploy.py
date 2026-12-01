@@ -487,8 +487,9 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
              limits=None, unavailable=(), dress_by="usage"):
     """Coach deployment of `team` after skaters / goalies `out` leave and `inc` arrive (rank cascade).
 
-    Dressing: the last-game lineup minus `out` plus `inc` (or `dressed` if given), completed / trimmed to n_F
-    forwards and n_D defensemen -- arrivals always dressed; otherwise by usage (all-strength minutes per game
+    Dressing: arrivals plus everyone available -- the last-game lineup and the press box, minus `out` and
+    `unavailable` (or `dressed` if given) -- trimmed / completed to n_F forwards and n_D defensemen: arrivals
+    always dressed; otherwise by usage (all-strength minutes per game
     played: the coach scratches his least-used player and calls up his most-used one; dress_by='value': by model
     value o_i + d_i instead) -- from the skaters who played for the team in its last
     k_pool games, minus `unavailable` (no injury data: list injured players there, or impose `dressed`).
@@ -505,7 +506,9 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
     g_in = [i for i in inc if pos.get(i) == "G"]
     unav = {int(i) for i in unavailable}
     pool = (set(use.index[use.team == team]) & recent_skaters(base, team, k_pool)) - out - unav
-    dr = ((set(before.skaters()) - out - unav) | set(sk_in)) if dressed is None else {int(i) for i in dressed}
+    # the regular lineup is rebuilt from everyone available (last lineup + press box), not taken from the last
+    # game: a regular who missed it (rest, minor injury) is back on both sides of a trade, not only after it
+    dr = ((set(before.skaters()) | pool) - out - unav) | set(sk_in) if dressed is None else {int(i) for i in dressed}
     # dressing priority: coach mode by usage (all-strength minutes per game played; arrivals always dressed),
     # dress_by='value' by model value o_i + d_i
     rank_d = ((lambda i: use["all"].get(i, 0.0)) if dress_by == "usage" else (lambda i: _value(base, i)))
