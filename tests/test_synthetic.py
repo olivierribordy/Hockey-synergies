@@ -382,10 +382,11 @@ def test_history_moves_and_validation(tmp_path):
     pos = meta.positions(YRS)
     ev = history.group_events(history.detect_moves(YRS, pos))
     e23 = ev[ev.season == 2023]
-    assert len(e23) == 3 and e23.two_way.all()
+    assert len(e23) == 2 and e23.two_way.all()                # T0/T2 and T0/T5 at the same cutoff: merged
     for _, e in e23.iterrows():
-        a, b = e.teams
-        assert e.moves[a]["out"] == e.moves[b]["in"] and e.moves[a]["in"] == e.moves[b]["out"]
+        outs = sorted(i for m in e.moves.values() for i in m["out"])
+        ins = sorted(i for m in e.moves.values() for i in m["in"])
+        assert outs == ins
     s = finishing.shots_with_goalies(YRS)
     ff = finishing.fit_finishing(s)
     s = finishing.attach_effects(s, ff["phi"], ff["gam"])

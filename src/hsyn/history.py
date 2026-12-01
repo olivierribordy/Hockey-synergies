@@ -79,7 +79,38 @@ def group_events(moves):
                 mv.setdefault(m.to, dict(out=[], **{"in": []}))["in"].append(int(m.player))
             ev.append(dict(season=S, teams=pair, moves=mv, cutoff=int(min(m.first_to for m in gr)) - 1,
                            n_players=len(gr), two_way=len({m.frm for m in gr}) == 2))
-    return pd.DataFrame(ev).sort_values(["season", "cutoff"]).reset_index(drop=True)
+    ev = pd.DataFrame(ev).sort_values(["season", "cutoff"]).reset_index(drop=True)
+    return _merge_simultaneous(ev)
+
+
+def _merge_simultaneous(ev):
+    """Events of the same season and cutoff sharing a team are one roster change (e.g. a three-team trade):
+    merge them (union of the moves; a player passing through a team in between cancels out there)."""
+    out = []
+    for (S, c), d in ev.groupby(["season", "cutoff"], sort=False):
+        groups = []                                           # connected components over shared teams
+        for _, e in d.iterrows():
+            T = set(e.moves)
+            hit = [g for g in groups if g["T"] & T]
+            new = dict(T=T, rows=[e])
+            for g in hit:
+                new["T"] |= g["T"]; new["rows"] += g["rows"]; groups.remove(g)
+            groups.append(new)
+        for g in groups:
+            mv = {}
+            for e in g["rows"]:
+                for T, m in e.moves.items():
+                    x = mv.setdefault(T, dict(out=[], **{"in": []}))
+                    x["out"] += m["out"]; x["in"] += m["in"]
+            for T, x in mv.items():
+                both = set(x["out"]) & set(x["in"])
+                x["out"] = [i for i in x["out"] if i not in both]; x["in"] = [i for i in x["in"] if i not in both]
+            rows = g["rows"]
+            out.append(dict(season=S, teams=tuple(sorted(mv)), moves=mv, cutoff=c,
+                            n_players=sum(r.n_players for r in rows),
+                            two_way=all(r.two_way for r in rows) and len(rows) == 1 or
+                            all(len(x["out"]) and len(x["in"]) for x in mv.values())))
+    return pd.DataFrame(out).sort_values(["season", "cutoff"]).reset_index(drop=True)
 
 
 # ----------------------------------------------------------------------------- validation
