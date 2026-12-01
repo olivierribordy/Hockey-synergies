@@ -115,6 +115,8 @@ def _merge_simultaneous(ev):
 
 # ----------------------------------------------------------------------------- validation
 
+LOGIC = 2          # version of the redeployment logic, part of the per-event cache key
+
 def _fit_grid(S, n=6):
     """Cutoffs (game IDs) of the refits: quantiles 1/(n+1) ... n/(n+1) of season S's games."""
     g = np.sort(season_scores(S).index.values)
@@ -192,7 +194,7 @@ def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30
                     rows.append(row)
                 return rows
 
-            key = f"hist_ev_{cache_tag}_{S}_{c}_{'_'.join(e.teams)}_{'_'.join(modes)}_{n_post}_{int(chemistry)}"
+            key = f"hist_ev{LOGIC}_{cache_tag}_{S}_{c}_{'_'.join(e.teams)}_{'_'.join(modes)}_{n_post}_{int(chemistry)}"
             out += one_event() if cache_tag is None else memo(key, one_event)
             if verbose:
                 print(f"{S} {'/'.join(e.teams)} c={c}: {e.n_players} players ({time.time() - t0:.0f}s)", flush=True)

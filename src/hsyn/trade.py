@@ -105,7 +105,7 @@ KEYS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
 
 
 def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=None, dressed=None, use=None,
-                 limits=None, unavailable=None, mode="coach", n_restarts=4, keep_composition=True):
+                 limits=None, unavailable=None, mode="coach", n_restarts=4, keep_composition=True, dress_by="usage"):
     """Effect of roster changes `moves` = {team: dict(out=[ids], in=[ids])} (any numbers, any positions).
 
     Each team is redeployed in coach mode (deploy.redeploy: dressing to 12F / 6D, rank cascade into lines,
@@ -113,6 +113,8 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
         s_trade = s_obs + [s_dep(after) - s_dep(before)],
     so only the change in deployment counts, not the level gap between the stylized and actual deployment.
     `dressed` = {team: set of skaters} imposes dressing decisions; `unavailable` = {team: [ids]} (injuries).
+    The pre-trade deployment goes through the same dressing rule (no moves), so a player missing from the last
+    game (injury, rest) or an incomplete game counts on both sides, not as trade value.
     mode='optimal': both rosters (before and after) are deployed optimally (deploy.optimize) -- the trade's value
     if the team were deployed as well as the model can, net of the coaching gap (which would otherwise count).
 
@@ -121,10 +123,11 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
     br = deploy.with_replacement(base, use)                    # knows replacement-level call-ups (IDs < 0)
     m, deps = base, {}
     for T, mv in moves.items():
-        before = deploy.from_recent(base, T, pos)
-        after = deploy.redeploy(base, T, pos, mv.get("out", ()), mv.get("in", ()),
-                                dressed=(dressed or {}).get(T), use=use, before=before, limits=limits,
-                                unavailable=(unavailable or {}).get(T, ()))
+        coach0 = deploy.from_recent(base, T, pos)
+        kw = dict(use=use, before=coach0, limits=limits, unavailable=(unavailable or {}).get(T, ()), dress_by=dress_by)
+        before = deploy.redeploy(base, T, pos, **kw)                 # same dressing rule, no moves: absences of
+        after = deploy.redeploy(base, T, pos, mv.get("out", ()), mv.get("in", ()),   # the last game cancel out
+                                dressed=(dressed or {}).get(T), **kw)
         if mode == "optimal":                                        # optimal before AND after: the trade's
             after = deploy.optimize(base, after, pos, use, limits, keep_composition, n_restarts, seed,
                                     dep_ref=before, br=br)[0]        # value net of the coaching gap

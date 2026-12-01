@@ -484,11 +484,13 @@ def recent_skaters(base, team, k=5):
 
 
 def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=None, before=None, k_pool=3,
-             limits=None, unavailable=()):
+             limits=None, unavailable=(), dress_by="usage"):
     """Coach deployment of `team` after skaters / goalies `out` leave and `inc` arrive (rank cascade).
 
     Dressing: the last-game lineup minus `out` plus `inc` (or `dressed` if given), completed / trimmed to n_F
-    forwards and n_D defensemen by model value o_i + d_i, from the skaters who played for the team in its last
+    forwards and n_D defensemen -- arrivals always dressed; otherwise by usage (all-strength minutes per game
+    played: the coach scratches his least-used player and calls up his most-used one; dress_by='value': by model
+    value o_i + d_i instead) -- from the skaters who played for the team in its last
     k_pool games, minus `unavailable` (no injury data: list injured players there, or impose `dressed`).
     Slotting: by 5v5 (PP / PK) minutes per game relative to the player's own team at his position.
     PP / PK: nobody goes beyond his ice-time ceiling min(Tmax_pos - other_i, T_old_i + Delta_pos), with T_old his
@@ -504,16 +506,19 @@ def redeploy(base, team, pos, out=(), inc=(), dressed=None, n_F=12, n_D=6, use=N
     unav = {int(i) for i in unavailable}
     pool = (set(use.index[use.team == team]) & recent_skaters(base, team, k_pool)) - out - unav
     dr = ((set(before.skaters()) - out - unav) | set(sk_in)) if dressed is None else {int(i) for i in dressed}
+    # dressing priority: coach mode by usage (all-strength minutes per game played; arrivals always dressed),
+    # dress_by='value' by model value o_i + d_i
+    rank_d = ((lambda i: use["all"].get(i, 0.0)) if dress_by == "usage" else (lambda i: _value(base, i)))
     avail = {P: [i for i in dr | pool if pos.get(i) == P] for P in ("F", "D")}
     tgt = {"F": min(n_F, len(avail["F"])), "D": min(n_D, len(avail["D"]))}
     gap = n_F + n_D - tgt["F"] - tgt["D"]                            # short at one position: dress an extra
     for P in ("F", "D"):                                             # player at the other (11F / 7D, 13F / 5D)
         add = min(gap, len(avail[P]) - tgt[P]); tgt[P] += add; gap -= add
     for P in ("F", "D"):
-        cur = sorted((i for i in dr if pos.get(i) == P), key=lambda i: -_value(base, i))
+        cur = sorted((i for i in dr if pos.get(i) == P), key=lambda i: (i not in sk_in, -rank_d(i)))
         for i in cur[tgt[P]:]:                                       # too many: scratch the lowest value
             dr.discard(i)
-        extra = sorted((i for i in pool - dr if pos.get(i) == P), key=lambda i: -_value(base, i))
+        extra = sorted((i for i in pool - dr if pos.get(i) == P), key=lambda i: -rank_d(i))
         dr |= set(extra[:max(tgt[P] - len(cur), 0)])                # too few: dress from the press box
     deficit = n_F + n_D - len(dr)                                    # still short: replacement-level call-ups
     nF_have = sum(pos.get(i) == "F" for i in dr)
