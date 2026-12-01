@@ -97,7 +97,7 @@ def _xg_diff(S):
     return x.xgH - x.xgA
 
 
-def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30, n_min=10, modes=("coach",),
+def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30, n_min=5, modes=("coach",),
              n_grid=6, n_restarts=1, events=None, cache_tag=None, verbose=True, min_played=15):
     """Predicted vs observed effect of past in-season moves on each involved team.
 
@@ -120,48 +120,65 @@ def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30
                 continue
             u = fits[-1]
             t0 = time.time()
-            fn = lambda: inputs_inseason(S, s, u, chemistry=chemistry, pos=pos, info=info)
-            inp = fn() if cache_tag is None else memo(f"hist_inp_{cache_tag}_{S}_{u}_{int(chemistry)}", fn)
-            played = sc[sc.index <= c]
-            if min(((played.home == t) | (played.away == t)).sum() for t in e.moves) < min_played:
-                continue
-            base = TeamModel(S, inp, played, s)
-            use = deploy.usage(base, pos)
-            models = {}
-            for mode in modes:
-                try:
-                    models[mode] = trade.roster_trade(base, e.moves, pos, use=use, limits=limits, mode=mode,
-                                                      n_restarts=n_restarts)["model"]
-                except Exception as err:                       # unusual roster (e.g. goalie-only, no data)
-                    if verbose:
-                        print(f"  skip {S} {e.teams} {mode}: {err}")
-            if not models:
-                continue
-            for T, mv in e.moves.items():
-                post = sc[(sc.index > c) & ((sc.home == T) | (sc.away == T))].head(n_post)
-                if len(post) < n_min:
-                    continue
-                sgn = np.where(post.home == T, 1.0, -1.0)
-                def gd(m):
-                    lam = np.array([m.lam(h, a) for h, a in zip(post.home, post.away)])
-                    return sgn * (lam[:, 0] - lam[:, 1])
-                g0 = gd(base)
-                obs_g = sgn * (post.hs - post.as_).values
-                obs_x = sgn * xg.reindex(post.index).values
-                row = dict(season=S, team=T, cutoff=c, fit_cutoff=u, out=mv["out"], **{"in": mv["in"]},
-                           n_post=len(post), post_end=int(post.index.max()), exp0=g0.mean(), obs_g=np.mean(obs_g - g0), obs_x=np.nanmean(obs_x - g0))
-                for mode, m in models.items():
-                    row["pred_" + mode] = float(np.mean(gd(m) - g0))
-                out.append(row)
+
+            def one_event(e=e, u=u, c=c):
+                fn = lambda: inputs_inseason(S, s, u, chemistry=chemistry, pos=pos, info=info)
+                inp = fn() if cache_tag is None else memo(f"hist_inp_{cache_tag}_{S}_{u}_{int(chemistry)}", fn)
+                played = sc[sc.index <= c]
+                if min(((played.home == t) | (played.away == t)).sum() for t in e.moves) < min_played:
+                    return []
+                base = TeamModel(S, inp, played, s)
+                use = deploy.usage(base, pos)
+                models = {}
+                for mode in modes:
+                    try:
+                        models[mode] = trade.roster_trade(base, e.moves, pos, use=use, limits=limits, mode=mode,
+                                                          n_restarts=n_restarts)["model"]
+                    except Exception as err:                   # unusual roster (e.g. no data for a player)
+                        if verbose:
+                            print(f"  skip {S} {e.teams} {mode}: {err}")
+                rows = []
+                for T, mv in e.moves.items():
+                    post = sc[(sc.index > c) & ((sc.home == T) | (sc.away == T))].head(n_post)
+                    if len(post) < 1 or not models:
+                        continue
+                    sgn = np.where(post.home == T, 1.0, -1.0)
+
+                    def gd(m):
+                        lam = np.array([m.lam(h, a) for h, a in zip(post.home, post.away)])
+                        return sgn * (lam[:, 0] - lam[:, 1])
+                    row = dict(season=S, team=T, cutoff=c, fit_cutoff=u, out=mv["out"], **{"in": mv["in"]},
+                               games=post.index.values, g0=gd(base), og=sgn * (post.hs - post.as_).values,
+                               ox=sgn * xg.reindex(post.index).values)
+                    for mode, m in models.items():
+                        row["p_" + mode] = gd(m)
+                    rows.append(row)
+                return rows
+
+            key = f"hist_ev_{cache_tag}_{S}_{c}_{'_'.join(e.teams)}_{'_'.join(modes)}_{n_post}_{int(chemistry)}"
+            out += one_event() if cache_tag is None else memo(key, one_event)
             if verbose:
                 print(f"{S} {'/'.join(e.teams)} c={c}: {e.n_players} players ({time.time() - t0:.0f}s)", flush=True)
-    v = pd.DataFrame(out)
-    if len(v):                                                # another move of the same team inside the window
-        v = v.sort_values(["season", "team", "cutoff"]).reset_index(drop=True)
-        nxt = v.groupby(["season", "team"]).cutoff.shift(-1)
-        prv_end = v.groupby(["season", "team"]).post_end.shift(1)
-        v["overlap"] = (nxt <= v.post_end).fillna(False) | (prv_end > v.cutoff).fillna(False)
-    return v
+    return window(pd.DataFrame(out), n_min=n_min, modes=modes)
+
+
+def window(v, n_min=5, modes=("coach",), truncate=True):
+    """Per-row means over the observation window. With truncate, a team's window stops before its next move
+    (cutoff of its next event), so the next move's effect is not observed; rows with < n_min games are dropped.
+    Columns: n_post, exp0 (status-quo expected GD / game), obs_g / obs_x (observed - status quo), pred_<mode>."""
+    if not len(v):
+        return v
+    v = v.sort_values(["season", "team", "cutoff"]).reset_index(drop=True)
+    nxt = v.groupby(["season", "team"]).cutoff.shift(-1)
+    keep = [np.ones(len(g), bool) if not truncate or np.isnan(n) else (g <= n) for g, n in zip(v.games, nxt)]
+    v["n_post"] = [int(k.sum()) for k in keep]
+    v["exp0"] = [g0[k].mean() if k.any() else np.nan for g0, k in zip(v.g0, keep)]
+    v["obs_g"] = [(o - g0)[k].mean() if k.any() else np.nan for o, g0, k in zip(v.og, v.g0, keep)]
+    v["obs_x"] = [np.nanmean((o - g0)[k]) if k.any() else np.nan for o, g0, k in zip(v.ox, v.g0, keep)]
+    for mode in modes:
+        if "p_" + mode in v:
+            v["pred_" + mode] = [(p - g0)[k].mean() if k.any() else np.nan for p, g0, k in zip(v["p_" + mode], v.g0, keep)]
+    return v[v.n_post >= n_min].reset_index(drop=True)
 
 
 def event_table(ev, names):
@@ -175,12 +192,10 @@ def event_table(ev, names):
     return pd.DataFrame(rows)
 
 
-def summarize(v, target="obs_x", modes=("coach",), drop_overlap=True):
+def summarize(v, target="obs_x", modes=("coach",)):
     """Slope of the observed residual on each predicted change (OLS through the means, weights n_post) and the
     weighted mean squared error of each prediction vs status quo (pred = 0), with paired standard errors."""
     import statsmodels.api as sm
-    if drop_overlap and "overlap" in v:
-        v = v[~v.overlap]
     w = v.n_post.values.astype(float)
     y = v[target].values - np.average(v[target].values, weights=w)       # level residual (intercept) removed
     res = {}
