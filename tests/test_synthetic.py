@@ -372,3 +372,23 @@ def test_fit_games_filter_and_optimizer_split(data):
     res = evaluate.optimizer_split(2023, ff, penalties.fit_all(YRS, pos), pos, s, teams=["T1"], chemistry=False,
                                    n_restarts=0, verbose=False)
     assert len(res) == 2 and (res.gap_in >= 0).all() and np.isfinite(res.gap_out).all()
+
+
+def test_history_moves_and_validation(tmp_path):
+    from synth import make
+    from hsyn import history
+    make(tmp_path, seasons=YRS, n_games=112, midseason=3)
+    hsyn.set_data_dir(tmp_path)
+    pos = meta.positions(YRS)
+    ev = history.group_events(history.detect_moves(YRS, pos))
+    e23 = ev[ev.season == 2023]
+    assert len(e23) == 3 and e23.two_way.all()
+    for _, e in e23.iterrows():
+        a, b = e.teams
+        assert e.moves[a]["out"] == e.moves[b]["in"] and e.moves[a]["in"] == e.moves[b]["out"]
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    v = history.validate([2023], pos, s, events=e23.head(1), n_post=20, n_min=5, min_played=8, n_grid=2,
+                         verbose=False)
+    assert len(v) == 2 and np.isfinite(v.pred_coach).all() and np.isfinite(v.obs_g).all()

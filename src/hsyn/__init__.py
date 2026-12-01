@@ -18,6 +18,7 @@ value      contributions, goals above average, Net-Rating-like basis
 evaluate   rolling-origin harness and game backtests (v1, v2)
 project    team strengths, season simulation, standings projections and backtest
 deploy     deployment model: lineup -> units, ice time -> team strengths
+history    past in-season moves, validation of trade predictions
 trade      counterfactual deployments (trades, swaps) and their decomposition
 cache      disk cache for expensive fits
 """

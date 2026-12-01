@@ -3,7 +3,7 @@ used by the smoke tests. Players have latent offence / defence / finishing talen
 import gzip, json, pathlib, sys
 import numpy as np, pandas as pd
 
-def make(root, seasons=(2021, 2022, 2023), n_teams=8, n_games=56, seed=0, chem=0.0, fade=1.0):
+def make(root, seasons=(2021, 2022, 2023), n_teams=8, n_games=56, seed=0, chem=0.0, fade=1.0, midseason=0):
     rng = np.random.default_rng(seed)
     root = pathlib.Path(root); (root / "raw").mkdir(parents=True, exist_ok=True)
     teams = [f"T{i}" for i in range(n_teams)]
@@ -26,6 +26,12 @@ def make(root, seasons=(2021, 2022, 2023), n_teams=8, n_games=56, seed=0, chem=0
                     else rng.normal(0, chem, 2)
         S, SH = [], []
         for k in range(1, n_games + 1):
+            if midseason and k == n_games // 2:             # in-season trades (separate RNG: other data unchanged)
+                r2 = np.random.default_rng(seed + 1000 + y)
+                for _ in range(midseason):
+                    a_, b_ = r2.choice(teams, 2, replace=False)
+                    i, j = r2.integers(12), r2.integers(12)
+                    rost[a_]["F"][i], rost[b_]["F"][j] = rost[b_]["F"][j], rost[a_]["F"][i]
             g = int(f"{y}02{k:04d}")
             h, a = rng.choice(teams, 2, replace=False)
             t, rows, score = 0, [], 0
