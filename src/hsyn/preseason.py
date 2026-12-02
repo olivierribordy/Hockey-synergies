@@ -117,11 +117,18 @@ def backtest(S, inp, s, pos, final, sched, tau, limits=None, n_games=1, NS=10_00
     tab = pd.DataFrame(dict(final=y, made=made), index=st0.index)
     met = {}
     for k, v in cands.items():
-        p = playoff_probs(v, st0).clip(1e-3, 1 - 1e-3)
-        tab[k], tab["po_" + k] = v.mean(0), p
-        se = (v.mean(0) - y) ** 2
+        bad = ~np.isfinite(v.mean(0))
+        if bad.any():
+            print(f"{S} {k}: non-finite projection for {list(st0.index[bad])}")
+            v = np.where(np.isfinite(v), v, np.nan)
+        p = playoff_probs(np.nan_to_num(v, nan=0.0), st0).clip(1e-3, 1 - 1e-3)
+        mu = np.nanmean(v, 0)
+        tab[k], tab["po_" + k] = mu, p
+        ok = np.isfinite(mu) & np.isfinite(y)
+        se = (mu - y) ** 2
         ll = -(made * np.log(p) + (1 - made) * np.log(1 - p))
-        met[k] = dict(rmse=np.sqrt(se.mean()), po_ll=ll.mean(), slope=np.polyfit(v.mean(0), y, 1)[0])
+        met[k] = dict(rmse=np.sqrt(np.nanmean(se)), po_ll=ll.mean(),
+                      slope=np.polyfit(mu[ok], y[ok], 1)[0] if ok.sum() > 2 else np.nan)
     tab["season"] = S
     return dict(table=tab, metrics=pd.DataFrame(met).T, models=mods)
 
@@ -130,6 +137,7 @@ def summarize(tables, ref="static"):
     """Pool backtest tables over seasons: RMSE, playoff log-loss, slope and paired differences vs `ref`
     (> 0: the variant is better than ref)."""
     X = pd.concat(tables)
+    X = X[np.isfinite(X.drop(columns=["season"]).astype(float)).all(1)]
     variants = [c for c in X.columns if c not in ("final", "made", "season") and not c.startswith("po_")]
     out = {}
     for v in variants:
