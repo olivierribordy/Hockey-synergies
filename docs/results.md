@@ -158,10 +158,70 @@ RMSE per season:
 
 Restricting to recent seasons does not help, and one season hurts. Chemistry is data-starved, so more data matters more than recency. The model keeps style vectors that are constant across seasons. For trades, this implies that a player's past chemistry with new linemates is an estimate from a few shared stints at best: it should be read with wide uncertainty.
 
-## Final model (fitted Nov. 29, 2026, seasons 2021-22 to 2026-27)
+## In-season smoothing of the current season (Dec. 1, 2026)
+
+Does a player's current season deserve a looser link to his trend than past seasons? The transition into the current season gets its own penalty $\lambda_1^{\text{cur}}$ (`fit_ll(..., l1_cur)`). Rolling origin: each of 2023–2025 cut after 25% and 50% of its games; held-out quasi-Poisson deviance of the rest of the season's 5v5 xG, context refitted with the player part as offset (`evaluate.cv_l1_cur`).
+
+| $\lambda_1^{\text{cur}}$ | $10^4$ | $3\cdot10^4$ | $10^5$ | $3\cdot10^5$ ($=\lambda_1$) | $10^6$ | $3\cdot10^6$ |
+|---|---|---|---|---|---|---|
+| Δ deviance per cell (vs $\lambda_1$) | +30.0 ± 5.1 | +10.6 ± 2.1 | +1.3 ± 0.5 | 0 | +0.26 ± 0.19 | +0.48 ± 0.25 |
+
+The current season gets the same smoothing as past transitions. Over 20–40 games, current-season xG impact is mostly noise around the trend.
+
+## Usage term of the prior (Dec. 2, 2026)
+
+Prior level $\beta_{i,s}\sim m\,r_{i,s}+g\,u_{i,s}$ with $u=\log(\text{5v5 TOI/GP}/\text{median of the position-season})$, clipped to $[-1.5,1]$, estimated jointly with $m$ and $\theta$ (`config.USAGE_PRIOR`, `rapm.usage_covariate`). Same rolling origin at 10, 25 and 50% of 2023–2025 (`evaluate.cv_usage`):
+
+- Held-out deviance, usage − none: $-2.28\pm0.57$ per cell ($z\approx4$); 8 cells of 9 better, the ninth unchanged; largest gains at 10–25% of the season.
+- $\hat g_{\text{off}}=0.17$–$0.19$ in every cell; $\hat g_{\text{dfn}}=0.00\pm0.01$. Coaches' ice time is informative on offense only.
+- Effect on the final model: corr(old, new) 0.978 in offense, 1.000 in defense. Depth players and call-ups drop (−0.08 to −0.13 on the log scale), heavily used players gain (McDavid +0.016). The rookie mean $m_{\text{off}}$ goes from −0.029 to −0.013 (part of it was usage).
+- Standings backtest (same cutoffs as below): in-season RMSE 9.15 (was 9.12), origin 9.57 (was 9.51), within noise; 2024–2025 in-season 9.52 vs Luszczyszyn 10.68 (was 9.49).
+- Optimal deployment, honest gap: unchanged (below).
+
+## Deployment model (Dec. 2026)
+
+4 lines × 3 pairs with independent shares ($t_\ell t_k$), PP / PK units, goalie start shares (`deploy`).
+
+**Coach mode** (`from_recent`): last-game lineup, most-used trios / pairs, 4 PP and 4 PK units from the last 15 games, shares from TOI per game played. Against the strengths measured on every shift (`check_coach`), all 32 teams: correlations O5 0.98, D5 0.98, PP 0.97, PK 0.92, finishing 0.97, goalies 1.00. The 5v5 gap telescopes into roster / allocation / combinations (max-entropy raking): lines × pairs instead of the real combinations cost $+0.001$ GD/game; mean total gap $-0.006$.
+
+**Ice-time limits** from 989 team changes 2021–2025 (≥ 10 games on each side; `toi_limits`): $\Delta T$ 90th percentile 3.0 min (F), 4.1 min (D); $T^{\max}$ (99th percentile of TOI/GP) 20.8 (F), 25.2 (D). Largest increases: Broberg (EDM→STL) +10.2, DeAngelo +10.2, MacDonald +9.9.
+
+**Trades as roster changes** (`trade.roster_trade`): any players in / out, any positions. Dressing: arrivals plus all available players (last lineup + press box of the last 3 games, minus `unavailable`) trimmed to 12F / 6D by usage; an extra player at the other position if short; replacement-level call-ups if the roster is exhausted. Rank cascade by usage relative to the player's own team; PP / PK units keep their F / D composition; ceilings $\min(T^{\max}_{\text{pos}}-T^{\text{other}},T^{\text{old}}+\Delta_{\text{pos}})$. Strengths anchored: $s^{\text{obs}}+s^{\text{dep}}(\text{after})-s^{\text{dep}}(\text{before})$, both deployments built by the same rule.
+
+Composition of 5v4 time (last 15 games, 2026-27): 1 D 85%, 2 D 11%, 0 D 4% (VGK 71% five forwards).
+
+## Validation on past in-season moves (Dec. 2, 2026)
+
+Moves from game logs (consecutive games of a player with two teams), grouped into events (overlapping windows; simultaneous events sharing a team merged). For each team: prediction at the cutoff with in-season fits (6 refit points per season), deployment of its last 15 games; observed xG (and goal) differential per game minus the status-quo expectation on the same games; window up to the team's next move (≤ 30 games, ≥ 5). Slope of observed on predicted (WLS, weights = games, HC1) and paired ΔMSE vs "no change" (`history`).
+
+| Sample | Team-events | Mode | Slope (xG) | ΔMSE vs no change |
+|---|---|---|---|---|
+| 2023–2025 | 230 | coach | 0.97 ± 0.24 | −0.004 ± 0.002 |
+| | | coach, finishing / goalies held | 1.07 ± 0.28 | −0.004 ± 0.002 |
+| | | optimal (before and after) | 0.97 ± 0.24 | −0.004 ± 0.002 |
+| 2023–2025, \|pred\| > 0.05 | 62 | coach | 0.98 ± 0.25 | −0.013 ± 0.008 |
+| 2022 (held out) | 79 | coach | 0.23 ± 0.48 | +0.002 ± 0.005 |
+| Combined | 309 | coach | 0.82 ± 0.22 | |
+
+Goals as target (2023–2025): slope 1.5 ± 0.7. Caveat: the dressing rules were fixed after inspecting 2023–2025 events (asymmetric absences: a regular back from a one-game absence counted as a gain of the trade; scratching by model value); before the fixes the slope was 0.45 ± 0.32. 2022 played no part.
+
+## Optimal deployment: honest gap (Dec. 2, 2026)
+
+`deploy.optimize`: local search over lines, pairs, slot order and PP / PK units of the dressed players, unit compositions and ice-time ceilings fixed. Split-sample test (`evaluate.optimizer_split`): 5v5 and PP / PK fitted on even and on odd game IDs; optimize with one half, evaluate with the other; 32 teams × 2 halves.
+
+| PP / PK penalty | Gap in-sample | Gap honest |
+|---|---|---|
+| (10, 100) | 0.150 ± 0.006 | 0.038 ± 0.007 |
+| **(30, 300)** | **0.128 ± 0.005** | **0.049 ± 0.005** |
+| (100, 1000) | 0.131 ± 0.005 | 0.049 ± 0.006 |
+| (30, 300), with usage prior | 0.126 ± 0.005 | 0.049 ± 0.006 |
+
+About 40% of the apparent coaching gap is real: about +0.05 GD/game. In-sample gaps from `coaching_gap` should be multiplied by about 0.4. Most of the apparent gain is on special teams.
+
+## Final model (fitted Dec. 2, 2026, seasons 2021-22 to 2026-27, with the usage prior)
 
 Estimates:
-- Prior: $\theta_{\text{off}}=(-0.0017,-0.0012)$, $m_{\text{off}}=-0.029$; $\theta_{\text{dfn}}=(-0.0001,-0.0007)$, $m_{\text{dfn}}=-0.019$.
+- Prior: $\theta_{\text{off}}=(-0.0026,-0.0013)$, $m_{\text{off}}=-0.013$, $g_{\text{off}}=0.183$; $\theta_{\text{dfn}}=(-0.0001,-0.0007)$, $m_{\text{dfn}}=-0.019$, $g_{\text{dfn}}=0.000$.
 - PP: $\kappa_o=0.797$, $\kappa_d=0.540$.
 - Penalties: $v=0.161$.
 
@@ -169,18 +229,18 @@ Top 10 in 2026-27 after 20–27 games: goals above average, cumulative, centred 
 
 | Player | Team | Pos | 5v5 (ctx) | PP | Finishing | Penalties | Total |
 |---|---|---|---|---|---|---|---|
-| Connor McDavid | EDM | F | 4.50 | 2.38 | 0.59 | 1.25 | 8.20 |
-| Leon Draisaitl | EDM | F | 2.75 | 1.55 | 4.42 | 0.04 | 8.06 |
-| Matthew Schaefer | NYI | D | 4.11 | 0.86 | 1.43 | 0.83 | 7.10 |
-| Nikita Kucherov | TBL | F | 3.03 | 2.20 | 1.78 | 0.32 | 6.70 |
-| Adam Fox | NYR | D | 4.26 | 1.93 | 0.16 | 0.20 | 6.59 |
-| Quinn Hughes | MIN | D | 3.67 | 1.73 | 0.30 | 0.82 | 6.41 |
-| Kirill Kaprizov | MIN | F | 2.85 | 1.42 | 2.34 | 0.40 | 6.30 |
-| Lane Hutson | MTL | D | 4.35 | 1.01 | 0.02 | 0.51 | 5.77 |
-| Jason Robertson | DAL | F | 2.99 | 1.54 | 1.37 | 0.21 | 5.48 |
-| Auston Matthews | TOR | F | 3.90 | 1.61 | 0.16 | 0.38 | 5.38 |
+| Connor McDavid | EDM | F | 4.54 | 2.43 | 0.59 | 1.25 | 8.35 |
+| Leon Draisaitl | EDM | F | 2.74 | 1.52 | 4.42 | 0.04 | 8.08 |
+| Matthew Schaefer | NYI | D | 4.27 | 0.85 | 1.43 | 0.83 | 7.30 |
+| Nikita Kucherov | TBL | F | 3.08 | 2.22 | 1.78 | 0.32 | 6.82 |
+| Adam Fox | NYR | D | 4.33 | 1.90 | 0.16 | 0.20 | 6.67 |
+| Quinn Hughes | MIN | D | 3.76 | 1.69 | 0.30 | 0.82 | 6.49 |
+| Kirill Kaprizov | MIN | F | 2.94 | 1.42 | 2.34 | 0.40 | 6.45 |
+| Lane Hutson | MTL | D | 4.49 | 1.03 | 0.02 | 0.51 | 5.98 |
+| Auston Matthews | TOR | F | 4.06 | 1.59 | 0.16 | 0.38 | 5.59 |
+| Jason Robertson | DAL | F | 3.05 | 1.52 | 1.37 | 0.21 | 5.58 |
 
-The McDavid–Draisaitl gap (0.14 goal) is well within the uncertainty: for the 5v5 component alone, the SE of their difference is about 4 xG. McDavid leads on creation, PP and penalties; Draisaitl on finishing.
+The McDavid–Draisaitl gap (0.27 goal) is well within the uncertainty: for the 5v5 component alone, the SE of their difference is about 4 xG. McDavid leads on creation, PP and penalties; Draisaitl on finishing. Schaefer's total includes 1.43 goals of finishing and 0.83 of penalties drawn, both noisy over 24 games.
 
 ## Current season
 

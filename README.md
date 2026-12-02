@@ -45,12 +45,13 @@ from hsyn import workflow, project
 
 hsyn.set_data_dir("~/hockey/data")
 YEARS = [2021, 2022, 2023, 2024, 2025, 2026]
-F = workflow.final_model(YEARS, tag="xg-2026-11-26")      # every fit cached after the first run
+DATA_VERSION = "xg-2026-11-26"                           # date of the last xG refit
+F = workflow.final_model(YEARS, DATA_VERSION)              # every fit cached after the first run
 inp = project.inputs_final(2026, F["mfit"], F["ppfit"], F["finfit_fx"], F["penfit"], F["pos"])
 proj, pts, model = project.project_current(2026, inp, F["s"], tau_n0=400)
 ```
 
-The `tag` labels the data version (date of the last xG refit). Change it only when the data change.
+`DATA_VERSION` labels the data (date of the last xG refit); change it only when the data change. Cache keys of fits also carry the prior options (`config.prior_tag()`), so changing `config.USAGE_PRIOR` never reuses fits made with the other setting.
 
 ## Notebooks
 
@@ -60,19 +61,21 @@ The `tag` labels the data version (date of the last xG refit). Change it only wh
 | `02_current_projection` | Projected standings of the current season |
 | `03_standings_backtest` | Projections from late November against final standings, vs baselines (and optional external projections), 2023–2025 |
 | `04_game_backtests` | Game-level backtests (v1, v2, v2+pen) |
-| `05_refinements` | Tests behind the refinements: penalties, age / rookie prior, goalie shrinkage |
+| `05_refinements` | Tests behind the refinements: penalties, age / rookie prior, goalie shrinkage, current-season smoothing, usage prior |
+| `06_deployment_trades` | Deployment model, trades as roster changes, optimal deployment and honest gap, validation on past moves |
 
 ## Model
 
 | Component | Model | Tuning |
 |---|---|---|
 | xG | Logistic GLM, centred splines, season effects on tips / rebounds / rush, flurry adjustment | Game-grouped CV |
-| 5v5 | Log-link player-season RAPM, $\lambda_0\|\beta-m\,r\|^2+\lambda_1\|D\beta-A\theta\|^2$ (rookie mean $m$, age drift $a=\theta_0+\theta_1(\text{age}-28)$) | $(\lambda_0,\lambda_1)=(10^4,3\cdot10^5)$; $m,\theta$ estimated jointly |
+| 5v5 | Log-link player-season RAPM, $\lambda_0\|\beta-m\,r-g\,u\|^2+\lambda_1\|D\beta-A\theta\|^2$ (rookie mean $m$, usage $u$ = log 5v5 TOI/GP relative to the position-season median, age drift $a=\theta_0+\theta_1(\text{age}-28)$) | $(\lambda_0,\lambda_1)=(10^4,3\cdot10^5)$; $m,g,\theta$ estimated jointly |
 | Chemistry | Rank-4 factorization machine on offensive units, $\mu_U=0.8\times$ activation threshold | Rolling harness |
 | Finishing | $\operatorname{logit}P=\operatorname{logit}p+\varphi_{\text{shooter}}-\gamma_{\text{goalie}}$ | Shooters (10, 100); goalies (100, 30) descriptive, (300, 10⁴) predictive |
 | PP / PK | Log link, prior $\kappa\cdot$5v5 effect + PP-specific deviation | (30, 300) |
 | Penalties | Poisson rates drawn / taken per player-season, value $v$ = net PP goals per penalty | drawn (3, 100), taken (1, 300) |
 | Teams | Recent deployment (15 games), multiplicative scale, PP time from penalty rates | Level $c$ and OT rate calibrated on games played |
+| Deployment | 4 lines × 3 pairs, PP / PK units, goalie shares; coach mode (usage) and optimal mode; trades as roster changes, anchored on factual strengths | Ice-time limits from past team changes; validated on 309 past in-season moves |
 
 ## Modules
 
@@ -82,18 +85,18 @@ The `tag` labels the data version (date of the last xG refit). Change it only wh
 | `stints`, `features`, `pipeline` | Stints, shot features, QC, `run_season` |
 | `meta` | Names, positions, teams, scores; `player_info` (birth dates, NHL debuts) |
 | `xg` | `prep_xg`, `formula`, `cv_xg`, `seq_adjust`, `fit_xg` |
-| `rows` | `load_ev`, `load_ev2` (carryover), `load_pp`, designs, `diff_matrix`, `penalty` |
-| `rapm` | `fit_ps`, `fit_ll` (optional age / rookie prior), `forecast_effects(_prior)`, `player_part`, `residuals_log` |
+| `rows` | `load_ev`, `load_ev2` (carryover), `load_pp`, `fit_games` (game filter for split-sample fits), designs, `diff_matrix`, `penalty` |
+| `rapm` | `fit_ps`, `fit_ll` (optional age / rookie / usage prior, `l1_cur`), `usage_covariate`, `forecast_effects(_prior)`, `player_part`, `residuals_log` |
 | `fm` | `fit_ll_fm`, `synergy`, `extremes`, `wild_spectra`, `top_directions` |
 | `finishing` | `fit_finishing`, `attach_effects`, `season_tables`, `fit_fin_years`, `cv_goalies`, `cv_goalies_forecast` |
 | `special` | `fit_pp` (explicit 5v5 prior), `pp_tables`, `cv_pp` |
 | `penalties` | `counts`, `split_half`, `cv`, `fit`, `fit_all`, `value_per_penalty`, `season_table` |
 | `value` | `contributions`, `leaderboard`, `season_board`, `pace_board` (iso / ctx / amp), `qoc` (quality of competition / teammates), `unexplained_persistence` |
-| `evaluate` | `Harness` (rolling origins), `backtest_games` (v1), `backtest_v2` (+ `v2+pen`), `summarize`, `calibration` |
+| `evaluate` | `Harness` (rolling origins), `backtest_games` (v1), `backtest_v2` (+ `v2+pen`), `summarize`, `calibration`, `cv_l1_cur`, `cv_usage` (in-season held-out deviance), `optimizer_split` (honest gap of the optimal deployment) |
 | `project` | `TeamModel`, `simulate`, `project_current`, `inputs_final` / `_origin` / `_inseason`, `backtest_standings` |
 | `deploy` | Deployment model: `Deployment` (lines, pairs, PP / PK units, goalie shares), `from_recent` (coach mode; last-game, usage or imposed lineup), `strengths`, `with_deployment`, `check_coach` (with roster / allocation / combinations decomposition), `redeploy` (dressing to 12F / 6D, rank cascade, replacement-level call-ups, ice-time ceilings), `toi_limits` (ceilings estimated from past team changes), `optimize` (optimal mode: local search over lines, pairs, slot order, PP / PK units), `coaching_gap` |
 | `trade` | Counterfactual deployments: `counterfactual`, `impact` (team ratings, standings, playoff odds), `decompose_5v5` (individual / amplification / chemistry); `roster_trade` (any numbers in / out, any positions, coach or optimal redeployment, anchored on factual strengths) |
-| `history` | Past in-season moves inferred from game logs (`detect_moves`, `group_events`, `event_table`) and validation of trade predictions (`validate`, `summarize`) |
+| `history` | Past in-season moves inferred from game logs (`detect_moves`, `group_events`, `event_table`), validation of trade predictions (`validate`, `window`, `summarize`), one event in detail (`explain`) |
 | `cache`, `workflow` | Disk cache of fits; `final_model` loader |
 
 A game-ID cutoff `upto` is accepted by the loaders and the fits, so that in-season backtests never see games after their cutoff.

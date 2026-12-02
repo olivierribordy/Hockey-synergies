@@ -25,4 +25,4 @@ cache      disk cache for expensive fits
 from . import config
 from .config import set_data_dir
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
