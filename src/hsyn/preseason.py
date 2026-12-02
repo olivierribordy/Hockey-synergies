@@ -93,14 +93,14 @@ def _zero_standings(final):
 
 
 def backtest(S, inp, s, pos, final, sched, tau, limits=None, n_games=1, NS=10_000, seed=0, prev=None,
-             n0_prev=0.5):
+             n0_prev=0.5, n_recent=15):
     """Preseason projection of season S scored against the final standings.
 
     final: final standings of S (pts, div, conf, clinch), sched: S's schedule (home, away), tau: OT rate (e.g. the
     previous season's), prev: previous season's final standings (pts, gp) for the naive baseline 'prev_reg'
     (points per game regressed halfway to the mean: weight n0_prev on the league mean).
     Returns dict(table, metrics, models) with variants static / roster / prev_reg."""
-    mods = preseason_models(S, inp, s, pos, limits, n_games)
+    mods = preseason_models(S, inp, s, pos, limits, n_games, n_recent=n_recent)
     st0 = _zero_standings(final)
     n_g = sched.home.value_counts().add(sched.away.value_counts(), fill_value=0).reindex(st0.index)
     cands = {k: simulate(st0, sched, mods[k], NS, seed, tau=tau) for k in ("static", "roster")}
@@ -151,3 +151,20 @@ def summarize(tables, ref="static"):
                       dMSE=d.mean(), dMSE_se=d.std(ddof=1) / np.sqrt(len(d)),
                       dLL=dl.mean(), dLL_se=dl.std(ddof=1) / np.sqrt(len(dl)))
     return pd.DataFrame(out).T
+
+
+def shrink_loso(tables, var="roster", ref="static"):
+    """Leave-one-season-out calibration of the predicted roster effect: for each season, b = slope of
+    (final - ref) on (var - ref) fitted on the OTHER seasons; projection ref + b (var - ref). Adds column
+    var + '_cal' (and po_ copied from var). Returns the tables and the b per season."""
+    X = pd.concat(tables)
+    out, bs = [], {}
+    for S, d in X.groupby("season"):
+        o = X[X.season != S].dropna(subset=[var, ref, "final"])
+        b = np.polyfit(o[var] - o[ref], o.final - o[ref], 1)[0]
+        bs[S] = b
+        d = d.copy()
+        d[var + "_cal"] = d[ref] + b * (d[var] - d[ref])
+        d["po_" + var + "_cal"] = d["po_" + var]
+        out.append(d)
+    return out, pd.Series(bs)
