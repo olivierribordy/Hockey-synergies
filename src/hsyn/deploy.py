@@ -195,18 +195,21 @@ def strengths(base, dep):
         if U is not None else np.zeros(len(units))
     a = np.array([o(u) for u in units]) + f
     b = np.array([d(u) for u in units])
-    out = dict(O5=np.log(w @ np.exp(a)) - base._cen["O5"], D5=-np.log(w @ np.exp(-b)) - base._cen["D5"])
-    if len(dep.pp):
+    out = {}
+    if len(units) and np.sum(w) > 0:                            # no lines / pairs: no 5v5 strengths (kept factual)
+        out.update(O5=np.log(w @ np.exp(a)) - base._cen["O5"], D5=-np.log(w @ np.exp(-b)) - base._cen["D5"])
+    if len(dep.pp) and np.sum(dep.pp_share) > 0:
         ap = np.array([base.tot_o.reindex(list(u)).fillna(0).sum() for u in dep.pp])
         out["OP"] = np.log(dep.pp_share @ np.exp(ap)) - base._cen["OP"]
-    if len(dep.pk):
+    if len(dep.pk) and np.sum(dep.pk_share) > 0:
         bp = np.array([base.tot_d.reindex(list(u)).fillna(0).sum() for u in dep.pk])
         out["DP"] = -np.log(dep.pk_share @ np.exp(-bp)) - base._cen["DP"]
     T5 = base.ls["T5"]
     toi = dep.toi5(T5)
     sr = base.srate.reindex(toi.index).fillna(base.mrate).values
     wt = toi.values * sr
-    out["F"] = (wt @ np.exp(inp["phi"].reindex(toi.index).fillna(0).values)) / wt.sum() / base._cen["F"]
+    if wt.sum() > 0:
+        out["F"] = (wt @ np.exp(inp["phi"].reindex(toi.index).fillna(0).values)) / wt.sum() / base._cen["F"]
     if dep.goalies:
         gsh = pd.Series(dep.goalies)
         out["G"] = (gsh.values @ np.exp(-inp["gam"].reindex(gsh.index).fillna(0).values)) / gsh.sum() / base._cen["G"]
@@ -636,7 +639,7 @@ def anchored(base, br, dep, dep_ref, team=None, s_ref=None):
     st = {}
     for k in ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT"):
         obs = getattr(base, k, None)
-        if obs is not None and k in sa and k in sb:
+        if obs is not None and k in sa and k in sb and np.isfinite(sa[k]) and np.isfinite(sb[k]) and sb[k] != 0:
             st[k] = obs[team] + (sa[k] - sb[k]) if k in ("O5", "D5", "OP", "DP") else obs[team] * sa[k] / sb[k]
     return st
 

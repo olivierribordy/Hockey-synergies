@@ -235,6 +235,12 @@ def summarize(v, target="obs_x", modes=("coach",)):
     """Slope of the observed residual on each predicted change (OLS through the means, weights n_post) and the
     weighted mean squared error of each prediction vs status quo (pred = 0), with paired standard errors."""
     import statsmodels.api as sm
+    cols = [target] + ["pred_" + m for m in modes]
+    bad = ~np.isfinite(v[cols].astype(float)).all(1)
+    if bad.any():
+        print(f"summarize: {int(bad.sum())} rows with non-finite predictions dropped "
+              f"({', '.join(sorted(set(v.loc[bad, 'team'])))})")
+        v = v[~bad]
     w = v.n_post.values.astype(float)
     y = v[target].values - np.average(v[target].values, weights=w)       # level residual (intercept) removed
     res = {}

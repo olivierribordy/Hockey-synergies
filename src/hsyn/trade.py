@@ -137,7 +137,7 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
         st = {}
         for k in KEYS:
             obs = getattr(base, k, None)
-            if obs is not None and k in sa and k in sb:
+            if obs is not None and k in sa and k in sb and np.isfinite(sa[k]) and np.isfinite(sb[k]) and sb[k] != 0:
                 st[k] = obs[T] + (sa[k] - sb[k]) if k in ("O5", "D5", "OP", "DP") else obs[T] * sa[k] / sb[k]
         m = deploy.with_deployment(m, None, st, team=T)
         deps[T] = (before, after)
