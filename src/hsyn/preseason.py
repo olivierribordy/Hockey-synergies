@@ -105,7 +105,8 @@ def backtest(S, inp, s, pos, final, sched, tau, limits=None, n_games=1, NS=10_00
     n_g = sched.home.value_counts().add(sched.away.value_counts(), fill_value=0).reindex(st0.index)
     cands = {k: simulate(st0, sched, mods[k], NS, seed, tau=tau) for k in ("static", "roster")}
     if prev is not None:
-        pp = prev.rename(index={o: n for n, o in RELOCATED.items()}).reindex(st0.index)
+        ren = {o: n for n, o in RELOCATED.items() if n in st0.index and o not in st0.index}
+        pp = prev.rename(index=ren).reindex(st0.index)
         rate = (pp.pts / pp.gp).values
         mbar = np.nanmean(rate)
         pace = (1 - n0_prev) * rate + n0_prev * mbar
