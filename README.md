@@ -51,7 +51,7 @@ inp = project.inputs_final(2026, F["mfit"], F["ppfit"], F["finfit_fx"], F["penfi
 proj, pts, model = project.project_current(2026, inp, F["s"], tau_n0=400)
 ```
 
-`DATA_VERSION` labels the data (date of the last xG refit); change it only when the data change. Cache keys of fits also carry the prior options (`config.prior_tag()`), so changing `config.USAGE_PRIOR` never reuses fits made with the other setting.
+`DATA_VERSION` labels the data (date of the last xG refit); change it only when the data change. The data start in `config.FIRST_SEASON` (2015 by default; `config.set_first_season(...)`). Player-season keys are `player * 100 + (season - 2000)` (`config.ps_key`, `key_player`, `key_season`); cache file names carry the key encoding and the first season. Cache keys of fits also carry the prior options (`config.prior_tag()`), so changing `config.USAGE_PRIOR` never reuses fits made with the other setting.
 
 ## Notebooks
 

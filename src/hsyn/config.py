@@ -13,7 +13,9 @@ Point the package at an existing folder with ``hsyn.config.set_data_dir(path)``.
 import os
 import pathlib
 
-FIRST_SEASON = 2021          # player-season keys are player * 10 + (season - FIRST_SEASON)
+FIRST_SEASON = 2015          # first season of the data used by default (set_first_season to change it)
+KEY_BASE, KEY_MULT = 2000, 100   # player-season keys: player * KEY_MULT + (season - KEY_BASE); fixed, data-independent
+KEY_SCHEMA = "k100"          # part of every cache key (cache.memo): caches built with another encoding are never reused
 
 _DATA = pathlib.Path(os.environ.get("HSYN_DATA", "."))
 
@@ -41,17 +43,23 @@ def path(name):
     return _DATA / name
 
 
+def set_first_season(season):
+    """First season of the data (default 2015): the range of every fit and backtest starts there."""
+    global FIRST_SEASON
+    FIRST_SEASON = int(season)
+
+
 def ps_key(player, season):
-    """Player-season key player * 10 + (season - FIRST_SEASON) (works on scalars and arrays)."""
-    return player * 10 + (season - FIRST_SEASON)
+    """Player-season key player * KEY_MULT + (season - KEY_BASE) (works on scalars and arrays)."""
+    return player * KEY_MULT + (season - KEY_BASE)
 
 
 def key_player(key):
-    return key // 10
+    return key // KEY_MULT
 
 
 def key_season(key):
-    return FIRST_SEASON + key % 10
+    return KEY_BASE + key % KEY_MULT
 
 
 # usage term in the prior level of player effects (rapm.usage_covariate); validated in-season (evaluate.cv_usage)

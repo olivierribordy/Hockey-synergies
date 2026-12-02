@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
+from . import config
 from .rapm import fit_ll_gen
 from .rows import context, diff_matrix, load_pp, ps_codes
 
@@ -108,7 +109,7 @@ def pp_tables(fit, eff5, names=None):
     pkd["tot"] = fit["k_d"] * E5.dfn.reindex(pkd.key).fillna(0).values + pkd.dev
     for df_, X_ in ((ppo, X[:, :Qo]), (pkd, X[:, Qo:ic])):
         df_["toi"] = np.abs(np.asarray(X_.T @ r.dur.values)).ravel() / 60
-        df_["player"], df_["season"] = df_.key // 10, 2021 + df_.key % 10
+        df_["player"], df_["season"] = config.key_player(df_.key), config.key_season(df_.key)
         if names is not None:
             df_["name"] = df_.player.map(names)
     ppo["xg60"] = fit["rate"] * np.expm1(ppo.tot)

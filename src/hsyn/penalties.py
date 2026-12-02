@@ -16,7 +16,6 @@ from .fetch import iter_pbp
 from .rapm import fit_ll_gen
 from .rows import diff_matrix, read_stints
 
-FS = config.FIRST_SEASON
 L_PEN = {"drawn": (3.0, 100.0), "taken": (1.0, 300.0)}    # (lam0, lam1) chosen by CV (2021-2026)
 PP_TYPES = {"MIN", "MAJ"}            # penalties that can create a power play (misconducts / penalty shots excluded)
 
@@ -96,7 +95,7 @@ def split_half(c, pos, kind, min_toi=5.0):
 
 def design(c, pos):
     """[player-season indicators | intercept, defenseman, season dummies] for count rows c."""
-    key = c.player.values * 10 + (c.season.values - FS)
+    key = config.ps_key(c.player.values, c.season.values)
     keys = np.unique(key)
     n, Q = len(c), len(keys)
     Xp = sp.csr_matrix((np.ones(n), (np.arange(n), np.searchsorted(keys, key))), shape=(n, Q))
@@ -145,7 +144,7 @@ def season_table(fits, v, names=None):
     position with the same TOI, and the value in goals: pen = v x (excess drawn - excess taken)."""
     out = None
     for kind, f in fits.items():
-        r = f["rows"].assign(key=lambda d: d.player * 10 + d.season - FS)
+        r = f["rows"].assign(key=lambda d: config.ps_key(d.player, d.season))
         X, b, Q = f["X"], f["b"], len(f["keys"])
         base = np.exp(X[:, Q:] @ b[Q:]) * r.toi.values                  # expected count of an average player
         delta = f["eff"].set_index("key").delta.reindex(r.key).values
@@ -155,7 +154,7 @@ def season_table(fits, v, names=None):
         t[f"{kind}60"] = t[kind] / t.toi
         out = t if out is None else out.join(t.drop(columns="toi"))
     out = out.reset_index()
-    out["player"], out["season"] = out.key // 10, FS + out.key % 10
+    out["player"], out["season"] = config.key_player(out.key), config.key_season(out.key)
     out["pen"] = v * (out.drawn_exc - out.taken_exc)
     if names is not None:
         out["name"] = out.player.map(names)
@@ -183,8 +182,8 @@ def rate_inputs(fits, S, mode, lams=L_PEN):
         keys, d = f["keys"], f["eff"].delta.values
         fx = forecast_vals(keys, d, S, *lams[kind])
         if mode == "current":
-            m = keys % 10 == S - FS
-            fx = pd.Series(d[m], index=keys[m] // 10).combine_first(fx)
+            m = config.key_season(keys) == S
+            fx = pd.Series(d[m], index=config.key_player(keys[m])).combine_first(fx)
         co = f["coef"]
         seas = [k for k in co if k.startswith("season_")]
         st = co.get(f"season_{S}", co[max(seas)] if seas else 0.0)

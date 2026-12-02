@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 import hsyn
-from hsyn import evaluate, finishing, fm, meta, project, rapm, rows, special, value
+from hsyn import config, evaluate, finishing, fm, meta, project, rapm, rows, special, value
 
 from synth import make
 
@@ -142,7 +142,7 @@ def test_age_rookie_prior(data):
     pr = eff.attrs["prior"]
     assert len(pr["theta_off"]) == 2 and np.isfinite(pr["m_dfn"])
     fx = rapm.forecast_effects_prior(eff, 2024, info, pr)
-    rook = info.index[info.debut == 2024].difference(eff.key // 10)
+    rook = info.index[info.debut == 2024].difference(config.key_player(eff.key))
     assert np.allclose(fx.loc[rook, "off"], pr["m_off"])
 
 
@@ -353,7 +353,7 @@ def test_optimize_improves_and_is_feasible(data):
 def test_l1_cur_targets_current_season(data):
     a = rapm.fit_ll(YRS)
     b = rapm.fit_ll(YRS, l1_cur=1e3)
-    cur = (a.key % 10 == 2).values
+    cur = (config.key_season(a.key) == 2023).values
     da = np.abs(a.off.values - b.off.values)
     assert da[cur].mean() > da[~cur].mean()
     t, summ = evaluate.cv_l1_cur(seasons=(2023,), fracs=(0.5,), grid=(3e5, 1e4), verbose=False)

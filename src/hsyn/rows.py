@@ -2,7 +2,7 @@
 
 Each 5v5 stint gives two rows, one per attacking team: off / dfn are arrays of skater IDs,
 y the attacking team's xG (or goals), dur the duration (s), rate = 3600 y / dur.
-Player-season columns are indexed by keys player * 10 + (season - FIRST_SEASON).
+Player-season columns are indexed by keys config.ps_key(player, season) = player * 100 + (season - 2000).
 """
 import numpy as np
 import pandas as pd
@@ -11,7 +11,6 @@ import scipy.sparse as sp
 from . import config
 from .stints import FLIP
 
-FS = config.FIRST_SEASON
 
 
 def read_stints(y):
@@ -183,11 +182,11 @@ def design(r):
 
 
 def ps_codes(lists, seasons):
-    """Flatten player lists into keys player*10 + (season - FIRST_SEASON), with their row indices."""
+    """Flatten player lists into keys config.ps_key(player, season), with their row indices."""
     lens = np.fromiter((len(l) for l in lists), int, len(lists))
     pl = np.concatenate(lists.values).astype(np.int64)
     se = np.repeat(seasons.values, lens)
-    return pl * 10 + (se - FS), np.repeat(np.arange(len(lists)), lens)
+    return config.ps_key(pl, se), np.repeat(np.arange(len(lists)), lens)
 
 
 def design_ps(r):
@@ -205,7 +204,7 @@ def design_ps(r):
 def diff_matrix(keys):
     """Season-difference operator D: one row per consecutive pair of seasons of a player,
     (beta_{i,s'} - beta_{i,s}) / sqrt(s' - s)."""
-    pl, se = keys // 10, keys % 10
+    pl, se = config.key_player(keys), config.key_season(keys)
     i = np.where(pl[1:] == pl[:-1])[0]
     wgt = 1 / np.sqrt(se[i + 1] - se[i])
     m = len(i)

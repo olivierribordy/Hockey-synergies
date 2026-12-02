@@ -12,7 +12,6 @@ from . import config
 from .rapm import forecast_vals, solve_pcg
 from .rows import diff_matrix, read_stints
 
-FS = config.FIRST_SEASON
 L_FIN = (10, 100)            # shooters (lam0, lam1), chosen by CV
 L_FIN_G = (100, 30)          # goalies, DESCRIPTIVE (current-season value), in-season CV (cv_goalies)
 L_FIN_G_FX = (300, 10000)    # goalies, PREDICTIVE (forecasts / projections), rolling CV (cv_goalies_forecast)
@@ -39,9 +38,9 @@ def offset(s):
 def design_fin(s):
     """Sparse design [shooter-season (+1) | goalie-season (-1)] and the two key arrays."""
     n = len(s)
-    ksh = s.shooter.values * 10 + (s.season.values - FS)
+    ksh = config.ps_key(s.shooter.values, s.season.values)
     ok = s.goalie.values > 0
-    kgo = s.goalie.values.astype(np.int64) * 10 + (s.season.values - FS)
+    kgo = config.ps_key(s.goalie.values.astype(np.int64), s.season.values)
     ks, kg = np.unique(ksh), np.unique(kgo[ok])
     Qs, Qg = len(ks), len(kg)
     Xs = sp.csr_matrix((np.ones(n), (np.arange(n), np.searchsorted(ks, ksh))), shape=(n, Qs + Qg))
@@ -124,9 +123,9 @@ def attach_effects(s, phi, gam):
     dG_go (goals saved by the goalie) per shot."""
     s = s.copy()
     off = offset(s)
-    s["phi"] = (s.shooter.values * 10 + (s.season.values - FS))
+    s["phi"] = (config.ps_key(s.shooter.values, s.season.values))
     s["phi"] = s.phi.map(phi.set_index("key").phi)
-    s["gam"] = (s.goalie.values.astype(np.int64) * 10 + (s.season.values - FS))
+    s["gam"] = (config.ps_key(s.goalie.values.astype(np.int64), s.season.values))
     s["gam"] = s.gam.map(gam.set_index("key").gam).fillna(0)
     s["dG_sh"] = expit(off + s.phi) - s.p
     s["dG_go"] = s.p - expit(off - s.gam)
@@ -153,7 +152,7 @@ def split_half_reliability(s, fit, fin, min_shots=100):
         m = (s.game.values % 2) == h
         half[h] = fit_fin(X[m], y[m], off[m], P)[:len(ks)]
     big = fin[fin.shots >= min_shots]
-    reg = np.isin(ks, (big.shooter * 10 + big.season - FS).values)
+    reg = np.isin(ks, config.ps_key(big.shooter, big.season).values)
     r12 = np.corrcoef(half[0][reg], half[1][reg])[0, 1]
     return r12, 2 * r12 / (1 + r12)
 
@@ -168,7 +167,7 @@ def fit_fin_years(s, years, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G_FX[0], l1g=L_F
 
 def forecast_fin(s, season, l0=L_FIN[0], l1=L_FIN[1], l0g=L_FIN_G_FX[0], l1g=L_FIN_G_FX[1]):
     """phi and gamma forecast to `season` from fits on all earlier seasons present in s -> (phi, gam) by player."""
-    ks, phv, kg, gav = fit_fin_years(s, list(range(FS, season)), l0, l1, l0g, l1g)
+    ks, phv, kg, gav = fit_fin_years(s, list(range(config.FIRST_SEASON, season)), l0, l1, l0g, l1g)
     return forecast_vals(ks, phv, season, l0, l1), forecast_vals(kg, gav, season, l0g, l1g)
 
 
@@ -182,7 +181,7 @@ def cv_goalies_forecast(s, l0gs, l1gs, origins=(2023, 2024, 2025), l0=L_FIN[0], 
         off, y = offset(te), te.goal.values.astype(float)
         for a in l0gs:
             for c in l1gs:
-                ks, phv, kg, gav = fit_fin_years(s, list(range(FS, S)), l0, l1, a, c)
+                ks, phv, kg, gav = fit_fin_years(s, list(range(config.FIRST_SEASON, S)), l0, l1, a, c)
                 ph = forecast_vals(ks, phv, S, l0, l1).reindex(te.shooter.values).fillna(0).values
                 ga = forecast_vals(kg, gav, S, a, c).reindex(te.goalie.values).fillna(0).values
                 pr = np.clip(expit(off + ph - ga), 1e-9, 1 - 1e-9)

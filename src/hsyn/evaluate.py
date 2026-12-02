@@ -1,6 +1,6 @@
 """Predictive validation: rolling-origin harness on stint rates (sections 12-17) and game backtests (24, v2).
 
-Every model is fitted on seasons 2021 ... S-1 only and evaluated on season S.
+Every model is fitted on seasons config.FIRST_SEASON ... S-1 only and evaluated on season S.
 """
 import time
 
@@ -10,6 +10,7 @@ import statsmodels.api as sm
 from scipy.special import logit
 from scipy.stats import skellam
 
+from . import config
 from .config import prior_tag
 from .finishing import L_FIN, L_FIN_G_FX, fit_fin_years
 from .fm import fit_ll_fm, synergy
@@ -73,7 +74,7 @@ class Harness:
         self.RES[name] = {}
         for s in self.seasons:
             t0 = time.time()
-            pp = ff(list(range(2021, s)), s)(self.EV[(s, "xg")])          # same rows for both outcomes
+            pp = ff(list(range(config.FIRST_SEASON, s)), s)(self.EV[(s, "xg")])          # same rows for both outcomes
             for o in ("xg", "G"):
                 self.RES[name][(s, o)] = resid(self.EV[(s, o)], pp)
             print(f"{name}: origin {s} done ({time.time() - t0:.0f}s)")
@@ -213,7 +214,7 @@ def team_prev(sc_prev, sc):
 def backtest_games(s):
     """v1: home-win probabilities of every kept game of season s (home_only, team_prev, raw_onice, additive,
     loglink), all fitted on seasons < s."""
-    train, prev = list(range(2021, s)), league_stats(s - 1)
+    train, prev = list(range(config.FIRST_SEASON, s)), league_stats(s - 1)
     r = load_ev2([s], "xg")
     sc = season_scores(s).loc[np.unique(r.game.values)]
     base = np.where(r.home.values == 1, prev["mu"][1], prev["mu"][0])
@@ -263,7 +264,7 @@ def expected_pp_minutes(S, pos, m, L_PEN=None, T_league=None):
     """
     from . import penalties
     L_PEN = penalties.L_PEN if L_PEN is None else L_PEN
-    train = list(range(2021, S))
+    train = list(range(config.FIRST_SEASON, S))
     c = penalties.counts(train)
     prev = penalties.player_games([S - 1])
     prev = prev[prev.player.map(pos).isin(["F", "D"])]
@@ -301,7 +302,7 @@ def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None, L_FIN_G=L_FIN_G_FX):
           players' penalty rates (expected_pp_minutes) instead of the league average.
     """
     t0 = time.time()
-    train, prev = list(range(2021, S)), league_stats(S - 1)
+    train, prev = list(range(config.FIRST_SEASON, S)), league_stats(S - 1)
     r = load_ev2([S], "xg")
     sc = season_scores(S).loc[np.unique(r.game.values)]
 
@@ -402,13 +403,12 @@ def inseason_heldout(S, frac, l1_cur=None, info=None, chemistry=False, k=4, kapp
     home, zones, score, carryover) is refitted with the player part as a fixed offset, and the quasi-Poisson
     deviance 2 sum [Y log(Y / mu) - (Y - mu)] is returned with the TOI (hours) and the number of rows."""
     import scipy.sparse as sp
-    from .config import FIRST_SEASON
     from .fm import _irls_offset
     from .project import _forecast5, _season_slice
     from .rows import context
     games = np.sort(season_scores(S).index.values)
     upto = int(games[int(frac * len(games)) - 1])
-    years = list(range(FIRST_SEASON, S + 1))
+    years = list(range(config.FIRST_SEASON, S + 1))
     if chemistry:
         m = fit_ll_fm(years, k=k, mu_rel=kappa, upto=upto, info=info, l1_cur=l1_cur, usage=usage)
         eff5, U = m["eff"], m["U"]
@@ -471,10 +471,9 @@ def optimizer_split(S, finfit, penfit, pos, s, teams=None, info=None, chemistry=
     effects (honest: independent noise). For each PP / PK penalty pair in l_pp. Returns the per-team table."""
     from . import deploy
     from .cache import memo
-    from .config import FIRST_SEASON
     from .project import TeamModel, inputs_final
     from .rows import fit_games
-    years = list(range(FIRST_SEASON, S + 1))
+    years = list(range(config.FIRST_SEASON, S + 1))
     played = season_scores(S)
 
     def fit5(h):

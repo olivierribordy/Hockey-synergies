@@ -19,7 +19,8 @@ import numpy as np
 import pandas as pd
 
 from . import deploy, trade
-from .config import FIRST_SEASON, prior_tag
+from . import config
+from .config import prior_tag
 from .meta import season_scores
 from .rows import read_stints
 
@@ -145,7 +146,7 @@ def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30
         grid = _fit_grid(S, n_grid)
         sc = season_scores(S).sort_index()
         xg = _xg_diff(S)
-        years = list(range(FIRST_SEASON, S + 1))
+        years = list(range(config.FIRST_SEASON, S + 1))
         for _, e in ev.iterrows():
             c = e.cutoff
             fits = [u for u in grid if u <= c]

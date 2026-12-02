@@ -8,6 +8,7 @@ import pandas as pd
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from . import config
 from .rows import context, design_ps, diff_matrix, load_ev, load_ev2, penalty, player_block, ps_codes
 
 # Hyperparameters of the pooled 5v5 model (section 11, chosen by CV)
@@ -111,7 +112,7 @@ def prior_design(keys, info, center=AGE_CENTER):
     divided by sqrt(g) like D), r (len(keys)) = 1 for a player's NHL debut season.
     info: meta.player_info (birth, debut); players without a birth date get age = center.
     """
-    pl, se = keys // 10, 2021 + keys % 10
+    pl, se = config.key_player(keys), config.key_season(keys)
     birth = info.birth.reindex(pl).values
     age = (pd.to_datetime([f"{x + 1}-01-01" for x in se]) - pd.DatetimeIndex(birth)).days.values / 365.25
     age = np.where(np.isnan(age), center, age)
@@ -132,7 +133,7 @@ def usage_covariate(r, keys, pos, min_gp=5, lo=-1.5, hi=1.0):
     d = pd.DataFrame(dict(key=c, dur=r.dur.values[i], game=r.game.values[i]))
     t = d.groupby("key").agg(toi=("dur", "sum"), gp=("game", "nunique"))
     t["tpg"] = t.toi / t.gp
-    t["grp"] = [f"{pos.get(int(k // 10), 'F')}{k % 10}" for k in t.index]
+    t["grp"] = [f"{pos.get(int(config.key_player(k)), 'F')}{config.key_season(k)}" for k in t.index]
     med = t[t.gp >= min_gp].groupby("grp").tpg.median()
     u = np.log(t.tpg / t.grp.map(med).fillna(t.tpg.median())).clip(lo, hi)
     return u.reindex(keys).fillna(0.0).values
@@ -160,7 +161,7 @@ def scaled_transitions(keys, D, A=None, l1=L1, l1_cur=None):
     is l1_cur ||beta_S - beta_{S-1} - a||^2 there and l1 elsewhere. Returns (D, A) unchanged if l1_cur is None."""
     if l1_cur is None:
         return D, A
-    pl, se = keys // 10, keys % 10
+    pl, se = config.key_player(keys), config.key_season(keys)
     i = np.where(pl[1:] == pl[:-1])[0]
     w = np.where(se[i + 1] == se.max(), np.sqrt(l1_cur / l1), 1.0)
     return sp.diags(w) @ D, (None if A is None else w[:, None] * A)
@@ -234,7 +235,7 @@ def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None, us
 def forecast_effects_prior(eff, season, info, prior, l0=L0, l1=L1, center=AGE_CENTER):
     """Forecast with drift: rho_g (beta_last + g a(age_mid)), a = theta_0 + theta_1 (age - center);
     players debuting in `season` (no earlier effect) get the rookie mean m. Indexed by player."""
-    eff = eff.assign(player=eff.key // 10, season=2021 + eff.key % 10)
+    eff = eff.assign(player=config.key_player(eff.key), season=config.key_season(eff.key))
     last = eff[eff.season < season].sort_values("season").groupby("player").last()
     g = (season - last.season).astype(float)
     rho = (l1 / g) / (l0 + l1 / g)
@@ -252,7 +253,7 @@ def forecast_effects_prior(eff, season, info, prior, l0=L0, l1=L1, center=AGE_CE
 def forecast_effects(eff, season, l0=None, l1=None):
     """Forecast (off, dfn) for `season` from each player's last earlier season: rho_g * last value
     (rho = 1 if l1 is None). Returns a frame indexed by player ID."""
-    eff = eff.assign(player=eff.key // 10, season=2021 + eff.key % 10)
+    eff = eff.assign(player=config.key_player(eff.key), season=config.key_season(eff.key))
     last = eff[eff.season < season].sort_values("season").groupby("player").last()
     g = season - last.season
     rho = 1.0 if l1 is None else (l1 / g) / (l0 + l1 / g)
@@ -260,8 +261,8 @@ def forecast_effects(eff, season, l0=None, l1=None):
 
 
 def forecast_vals(keys, vals, season, l0, l1):
-    """Forecast a single player-season effect (keys = player*10 + season-2021) to `season`: rho_g * last value."""
-    d = pd.DataFrame(dict(player=keys // 10, season=2021 + keys % 10, v=vals))
+    """Forecast a single player-season effect (keys = config.ps_key) to `season`: rho_g * last value."""
+    d = pd.DataFrame(dict(player=config.key_player(keys), season=config.key_season(keys), v=vals))
     last = d[d.season < season].sort_values("season").groupby("player").last()
     g = season - last.season
     return last.v * (l1 / g) / (l0 + l1 / g)
@@ -303,4 +304,4 @@ def residuals_log(r, offset):
 
 def eff_table(eff):
     """Add player / season columns to a key-indexed effect frame (key, off, dfn)."""
-    return eff.assign(player=eff.key // 10, season=2021 + eff.key % 10)
+    return eff.assign(player=config.key_player(eff.key), season=config.key_season(eff.key))

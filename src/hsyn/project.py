@@ -27,7 +27,6 @@ from .rows import load_ev2, load_pp, read_stints
 from .special import L_PP, fit_pp
 
 API = "https://api-web.nhle.com/v1"
-FS = config.FIRST_SEASON
 
 
 # ----------------------------------------------------------------------------- NHL schedule / standings
@@ -97,8 +96,8 @@ def playoff_mask(tot, stand, T_idx):
 def _season_slice(keys, vals, S):
     """Values of season S from key-indexed arrays -> Series by player."""
     keys, vals = np.asarray(keys), np.asarray(vals)
-    m = keys % 10 == S - FS
-    return pd.Series(vals[m], index=keys[m] // 10)
+    m = config.key_season(keys) == S
+    return pd.Series(vals[m], index=config.key_player(keys[m]))
 
 
 def inputs_final(S, mfit, ppfit, finfit, penfit=None, pos=None):
@@ -122,7 +121,7 @@ def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, 
     PP/PK with that origin's 5v5 prior, finishing / goalies, and (if pos is given) penalty rates.
     info (meta.player_info): age drift and rookie prior in the 5v5 model and its forecast.
     s: shot table with goalies."""
-    train = list(range(FS, S))
+    train = list(range(config.FIRST_SEASON, S))
     if chemistry:
         m = fit_ll_fm(train, k=k, mu_rel=kappa, info=info)
         eff5, U = m["eff"], m["U"]
@@ -151,7 +150,7 @@ def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_P
     Players with games in S before the cutoff get their (smoothed) season-S effect; the others get the
     forecast from their last earlier season, as in inputs_origin. s: shot table with goalies.
     """
-    years = list(range(FS, S + 1))
+    years = list(range(config.FIRST_SEASON, S + 1))
     if chemistry:
         m = fit_ll_fm(years, k=k, mu_rel=kappa, upto=upto, info=info)
         eff5, U = m["eff"], m["U"]

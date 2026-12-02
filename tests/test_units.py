@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hsyn import fm, project, rapm, rows, stints, xg
+from hsyn import config, fm, project, rapm, rows, stints, xg
 
 
 def test_build_stints_and_attach_convention():
@@ -32,7 +32,7 @@ def test_formula_matches_notebook():
 
 
 def test_diff_matrix_and_forecast_factor():
-    keys = np.array([10 * 7 + 0, 10 * 7 + 2, 10 * 8 + 1])          # player 7 in 2021, 2023; player 8 in 2022
+    keys = config.ps_key(np.array([7, 7, 8]), np.array([2021, 2023, 2022]))   # player 7 in 2021, 2023; 8 in 2022
     D = rows.diff_matrix(keys).toarray()
     assert D.shape == (1, 3) and np.allclose(D[0], [-1 / np.sqrt(2), 1 / np.sqrt(2), 0])
     eff = pd.DataFrame(dict(key=keys, off=[1.0, 2.0, 3.0], dfn=0.0))
@@ -79,4 +79,11 @@ def test_simulate_points_and_ties():
 def test_ps_codes_keys():
     r = pd.DataFrame(dict(off=[np.array([5, 6])], season=[2023]))
     codes, rr = rows.ps_codes(r.off, r.season)
-    assert list(codes) == [52, 62] and list(rr) == [0, 0]
+    assert list(codes) == [523, 623] and list(rr) == [0, 0]          # player * 100 + (season - 2000)
+
+
+
+def test_key_encoding_roundtrip():
+    p, y = np.array([8478402, 8477934, 1]), np.array([2015, 2026, 2099])
+    k = config.ps_key(p, y)
+    assert (config.key_player(k) == p).all() and (config.key_season(k) == y).all()
