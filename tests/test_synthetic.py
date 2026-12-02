@@ -408,3 +408,26 @@ def test_usage_prior(data):
     assert np.allclose(a.attrs["prior"]["theta_off"], pr["theta_off"], atol=0.05)
     t, summ = evaluate.cv_usage(seasons=(2023,), fracs=(0.5,), info=info, verbose=False)
     assert len(t) == 2 and np.isfinite(summ["total"])
+
+
+def test_preseason_backtest(data):
+    from hsyn import penalties, preseason
+    pos = meta.positions(YRS)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    inp = project.inputs_origin(2023, s, k=2, pos=pos)
+    ros = preseason.opening_rosters(2023)
+    assert all(len(v["skaters"]) >= 18 for v in ros.values())
+    sc = meta.season_scores(2023)
+    pts = pd.Series(0.0, index=sorted(set(sc.home)))
+    for h, a, x, y in zip(sc.home, sc.away, sc.hs, sc.as_):
+        pts[h if x > y else a] += 2
+    final = pd.DataFrame(dict(pts=pts, div=list("AABBCCDD"), conf=list("EEEEWWWW")), index=pts.index)
+    final["clinch"] = np.where(final.pts.rank(ascending=False) <= 6, "x", None)
+    prev = pd.DataFrame(dict(pts=pts * 0 + 50, gp=pts * 0 + 28))
+    res = preseason.backtest(2023, inp, s, pos, final, sc[["home", "away"]], tau=0.2, prev=prev, NS=500)
+    assert set(res["metrics"].index) == {"static", "roster", "prev_reg"}
+    assert np.isfinite(res["table"][["static", "roster"]].values).all()
+    summ = preseason.summarize([res["table"]])
+    assert summ.loc["static", "dMSE"] == 0

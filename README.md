@@ -96,6 +96,7 @@ proj, pts, model = project.project_current(2026, inp, F["s"], tau_n0=400)
 | `project` | `TeamModel`, `simulate`, `project_current`, `inputs_final` / `_origin` / `_inseason`, `backtest_standings` |
 | `deploy` | Deployment model: `Deployment` (lines, pairs, PP / PK units, goalie shares), `from_recent` (coach mode; last-game, usage or imposed lineup), `strengths`, `with_deployment`, `check_coach` (with roster / allocation / combinations decomposition), `redeploy` (dressing to 12F / 6D, rank cascade, replacement-level call-ups, ice-time ceilings), `toi_limits` (ceilings estimated from past team changes), `optimize` (optimal mode: local search over lines, pairs, slot order, PP / PK units), `coaching_gap` |
 | `trade` | Counterfactual deployments: `counterfactual`, `impact` (team ratings, standings, playoff odds), `decompose_5v5` (individual / amplification / chemistry); `roster_trade` (any numbers in / out, any positions, coach or optimal redeployment, anchored on factual strengths) |
+| `preseason` | Projections at puck drop from opening-night rosters (`opening_rosters`, `preseason_models`, `backtest`, `summarize`) |
 | `history` | Past in-season moves inferred from game logs (`detect_moves`, `group_events`, `event_table`), validation of trade predictions (`validate`, `window`, `summarize`), one event in detail (`explain`) |
 | `cache`, `workflow` | Disk cache of fits; `final_model` loader |
 

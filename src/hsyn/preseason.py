@@ -1,0 +1,144 @@
+"""Preseason projections from opening-night rosters.
+
+At puck drop of season S:
+  ratings      forecast to S from seasons < S only (project.inputs_origin(S));
+  before       each team's coach deployment at the end of S-1 (last 15 games), with those ratings, anchored on the
+               strengths measured on its shifts -- the 'nothing changed' state ('static');
+  after        the skaters dressed in the team's first game(s) of S imposed, goalies = those whose first team of S
+               is this one; redeployed in coach mode (deploy.redeploy) and anchored: s_obs + s(after) - s(before).
+Then Monte Carlo seasons from 0 points, scored against the final standings (backtest).
+"""
+import numpy as np
+import pandas as pd
+
+from . import deploy
+from .meta import season_scores
+from .project import TeamModel, playoff_probs, simulate
+from .rows import read_stints
+
+RELOCATED = {"UTA": "ARI"}           # new team code -> predecessor (previous season's data)
+
+
+def _first_games(S):
+    """Per team, its games of season S in order (game IDs)."""
+    sc = season_scores(S).sort_index()
+    out = {}
+    for g, h, a in zip(sc.index, sc.home, sc.away):
+        out.setdefault(h, []).append(g)
+        out.setdefault(a, []).append(g)
+    return out
+
+
+def opening_rosters(S, n_games=1):
+    """Skaters dressed by each team in its first n_games games of S, and goalies by their first team of S.
+    Returns dict team -> dict(skaters=set, goalies=list)."""
+    st = read_stints(S)
+    sc = season_scores(S)
+    first = _first_games(S)
+    sk = {}
+    for col, side in (("H", "home"), ("A", "away")):
+        e = st[["game", col]].explode(col).dropna()
+        e["team"] = sc[side].reindex(e.game).values
+        for T, d in e.groupby("team"):
+            keep = set(first.get(T, [])[:n_games])
+            sk.setdefault(T, set()).update(int(i) for i in d[col][d.game.isin(keep)])
+    g_first = {}
+    for col, side in (("HG", "home"), ("AG", "away")):
+        e = st[["game", col]].explode(col).dropna().sort_values("game")
+        e["team"] = sc[side].reindex(e.game).values
+        for p, g, T in zip(e[col].astype(np.int64), e.game, e.team):
+            if p not in g_first or g < g_first[p][0]:
+                g_first[p] = (g, T)
+    gl = {}
+    for p, (g, T) in g_first.items():
+        gl.setdefault(T, []).append(int(p))
+    return {T: dict(skaters=sk.get(T, set()), goalies=gl.get(T, [])) for T in set(sk) | set(gl)}
+
+
+def preseason_models(S, inp, s, pos, limits=None, n_games=1, n_recent=15, verbose=False):
+    """Models of season S at puck drop: 'static' (end of S-1, ratings of S) and 'roster' (opening-night rosters,
+    coach redeployment, anchored). Returns dict(static, roster, moves = {team: dict(out, in)}, deployments)."""
+    ren = {o: n for n, o in RELOCATED.items()}
+    played = season_scores(S - 1)
+    if set(RELOCATED) & set(season_scores(S).home):              # relocated team: its predecessor's games
+        played = played.assign(home=played.home.replace(ren), away=played.away.replace(ren))
+    base = TeamModel(S - 1, inp, played, s, n_recent)
+    use = deploy.usage(base, pos)
+    br = deploy.with_replacement(base, use)
+    ros = opening_rosters(S, n_games)
+    m, moves, deps = base, {}, {}
+    for T in sorted(ros):
+        if T not in base.teams:
+            continue
+        coach0 = deploy.from_recent(base, T, pos)
+        before = deploy.redeploy(base, T, pos, use=use, before=coach0, limits=limits)
+        dressed = ros[T]["skaters"]
+        prev = set(use.index[use.team == T])
+        g_now, g_before = set(ros[T]["goalies"]), set(before.goalies)
+        out = sorted((prev - dressed) | (g_before - g_now))
+        inc = sorted((dressed - prev) | (g_now - g_before))
+        after = deploy.redeploy(base, T, pos, out=out, inc=inc, dressed=dressed, use=use, before=coach0,
+                                limits=limits)
+        st = deploy.anchored(base, br, after, before, team=T)
+        m = deploy.with_deployment(m, None, st, team=T)
+        moves[T] = dict(out=out, **{"in": inc})
+        deps[T] = (before, after)
+        if verbose:
+            print(f"{T}: {len(out)} out, {len(inc)} in")
+    return dict(static=base, roster=m, moves=moves, deployments=deps)
+
+
+def _zero_standings(final):
+    return final[["div", "conf"]].assign(pts=0, gp=0, otl=0, gf=0, ga=0)
+
+
+def backtest(S, inp, s, pos, final, sched, tau, limits=None, n_games=1, NS=10_000, seed=0, prev=None,
+             n0_prev=0.5):
+    """Preseason projection of season S scored against the final standings.
+
+    final: final standings of S (pts, div, conf, clinch), sched: S's schedule (home, away), tau: OT rate (e.g. the
+    previous season's), prev: previous season's final standings (pts, gp) for the naive baseline 'prev_reg'
+    (points per game regressed halfway to the mean: weight n0_prev on the league mean).
+    Returns dict(table, metrics, models) with variants static / roster / prev_reg."""
+    mods = preseason_models(S, inp, s, pos, limits, n_games)
+    st0 = _zero_standings(final)
+    n_g = sched.home.value_counts().add(sched.away.value_counts(), fill_value=0).reindex(st0.index)
+    cands = {k: simulate(st0, sched, mods[k], NS, seed, tau=tau) for k in ("static", "roster")}
+    if prev is not None:
+        pp = prev.rename(index={o: n for n, o in RELOCATED.items()}).reindex(st0.index)
+        rate = (pp.pts / pp.gp).values
+        mbar = np.nanmean(rate)
+        pace = (1 - n0_prev) * rate + n0_prev * mbar
+        sd = np.sqrt(n_g.values * 0.85)                                   # per-game points variance ~ 0.85
+        cands["prev_reg"] = pace * n_g.values + np.random.default_rng(seed + 1).standard_normal(
+            (NS, len(st0))) * sd
+    y = final.pts.reindex(st0.index).values
+    made = final.clinch.reindex(st0.index).isin(["x", "y", "z", "p"]).values.astype(float)
+    tab = pd.DataFrame(dict(final=y, made=made), index=st0.index)
+    met = {}
+    for k, v in cands.items():
+        p = playoff_probs(v, st0).clip(1e-3, 1 - 1e-3)
+        tab[k], tab["po_" + k] = v.mean(0), p
+        se = (v.mean(0) - y) ** 2
+        ll = -(made * np.log(p) + (1 - made) * np.log(1 - p))
+        met[k] = dict(rmse=np.sqrt(se.mean()), po_ll=ll.mean(), slope=np.polyfit(v.mean(0), y, 1)[0])
+    tab["season"] = S
+    return dict(table=tab, metrics=pd.DataFrame(met).T, models=mods)
+
+
+def summarize(tables, ref="static"):
+    """Pool backtest tables over seasons: RMSE, playoff log-loss, slope and paired differences vs `ref`
+    (> 0: the variant is better than ref)."""
+    X = pd.concat(tables)
+    variants = [c for c in X.columns if c not in ("final", "made", "season") and not c.startswith("po_")]
+    out = {}
+    for v in variants:
+        se, sr = (X[v] - X.final) ** 2, (X[ref] - X.final) ** 2
+        p, pr = X["po_" + v], X["po_" + ref]
+        ll = -(X.made * np.log(p) + (1 - X.made) * np.log(1 - p))
+        lr = -(X.made * np.log(pr) + (1 - X.made) * np.log(1 - pr))
+        d, dl = sr - se, lr - ll
+        out[v] = dict(n=len(X), rmse=np.sqrt(se.mean()), po_ll=ll.mean(), slope=np.polyfit(X[v], X.final, 1)[0],
+                      dMSE=d.mean(), dMSE_se=d.std(ddof=1) / np.sqrt(len(d)),
+                      dLL=dl.mean(), dLL_se=dl.std(ddof=1) / np.sqrt(len(dl)))
+    return pd.DataFrame(out).T
