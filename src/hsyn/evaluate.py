@@ -10,6 +10,7 @@ import statsmodels.api as sm
 from scipy.special import logit
 from scipy.stats import skellam
 
+from .config import prior_tag
 from .finishing import L_FIN, L_FIN_G_FX, fit_fin_years
 from .fm import fit_ll_fm, synergy
 from .meta import game_teams, season_scores
@@ -392,7 +393,7 @@ def calibration(BT, model, bins=10):
 
 # ----------------------------------------------------------------------------- in-season smoothing (l1_cur)
 
-def inseason_heldout(S, frac, l1_cur=None, info=None, chemistry=False, k=4, kappa=0.8, usage=False):
+def inseason_heldout(S, frac, l1_cur=None, info=None, chemistry=False, k=4, kappa=0.8, usage=None):
     """Held-out fit of the rest of season S from a model fitted on seasons <= S cut after a fraction `frac` of
     S's games, with smoothing l1_cur on the transition into S (None = L1).
 
@@ -443,7 +444,7 @@ def cv_l1_cur(seasons=(2023, 2024, 2025), fracs=(0.25, 0.5), grid=(3e5, 1e5, 3e4
             for l1c in grid:
                 t0 = time.time()
                 fn = lambda: inseason_heldout(S, fr, l1c, info, chemistry)
-                res = fn() if cache_tag is None else memo(f"l1cur_{cache_tag}_{S}_{fr}_{l1c:g}_{int(chemistry)}", fn)
+                res = fn() if cache_tag is None else memo(f"l1cur{prior_tag()}_{cache_tag}_{S}_{fr}_{l1c:g}_{int(chemistry)}", fn)
                 rows.append(res)
                 if verbose:
                     print(f"S={S} frac={fr} l1_cur={l1c:g}: dev/h {res['deviance'] / res['hours']:.5f} "
@@ -490,9 +491,9 @@ def optimizer_split(S, finfit, penfit, pos, s, teams=None, info=None, chemistry=
     for lp in l_pp:
         bases = {}
         for h in (0, 1):
-            m5 = fit5(h) if cache_tag is None else memo(f"split5_{cache_tag}_{S}_{h}_{int(chemistry)}", fit5, h)
+            m5 = fit5(h) if cache_tag is None else memo(f"split5{prior_tag()}_{cache_tag}_{S}_{h}_{int(chemistry)}", fit5, h)
             pp = (fitpp(h, m5["eff"], lp) if cache_tag is None
-                  else memo(f"splitpp_{cache_tag}_{S}_{h}_{int(chemistry)}_{lp[0]:g}_{lp[1]:g}", fitpp, h, m5["eff"], lp))
+                  else memo(f"splitpp{prior_tag()}_{cache_tag}_{S}_{h}_{int(chemistry)}_{lp[0]:g}_{lp[1]:g}", fitpp, h, m5["eff"], lp))
             if m5["U"] is None:
                 m5 = dict(m5, U=pd.DataFrame(np.zeros((0, k))))       # no chemistry: zero synergy
             bases[h] = TeamModel(S, inputs_final(S, m5, pp, finfit, penfit, pos), played, s)

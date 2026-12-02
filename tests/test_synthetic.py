@@ -401,7 +401,7 @@ def test_usage_prior(data):
     players = np.unique(rows.load_ev2(YRS).off.explode().astype(int))
     info = pd.DataFrame(dict(birth=pd.Timestamp("1995-01-01") + pd.to_timedelta(rng.integers(0, 4000, len(players)), "D"),
                              debut=2021), index=players)
-    a = rapm.fit_ll(YRS, info=info)
+    a = rapm.fit_ll(YRS, info=info, usage=False)
     b = rapm.fit_ll(YRS, info=info, usage=True)
     pr = b.attrs["prior"]
     assert np.isfinite(pr["g_off"]) and np.isfinite(pr["g_dfn"]) and "g_off" not in a.attrs["prior"]

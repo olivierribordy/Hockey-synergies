@@ -64,7 +64,7 @@ def top_directions(M, players, k=6, names=None, teams=None, n_show=8):
 
 
 def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=L0, l1=L1, upto=None, info=None,
-              l1_cur=None, usage=False):
+              l1_cur=None, usage=None):
     """Log-link RAPM + offensive low-rank synergy (Lambda = I) with spectral initialization.
 
     Objective: sum(mu - Y*eta) + 1/2 beta' Pl beta + mu_u/2 ||U||^2,  eta = X beta + f(U).
@@ -74,8 +74,10 @@ def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=
     upto: game-ID cutoff (games after it are ignored).
     info: meta.player_info -> age drift and rookie prior (as rapm.fit_ll); eff.attrs["prior"] holds the estimates.
     l1_cur: smoothing of the transition into the last season (rapm.scaled_transitions); None = l1.
-    usage: usage term in the prior level (rapm.fit_ll).
+    usage: usage term in the prior level (rapm.fit_ll); None = config.USAGE_PRIOR.
     """
+    if usage is None:
+        from .config import USAGE_PRIOR as usage
     r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
     Q, nC = len(keys), len(cc)

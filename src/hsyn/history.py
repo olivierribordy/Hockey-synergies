@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from . import deploy, trade
-from .config import FIRST_SEASON
+from .config import FIRST_SEASON, prior_tag
 from .meta import season_scores
 from .rows import read_stints
 
@@ -156,7 +156,7 @@ def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30
 
             def one_event(e=e, u=u, c=c):
                 fn = lambda: inputs_inseason(S, s, u, chemistry=chemistry, pos=pos, info=info)
-                inp = fn() if cache_tag is None else memo(f"hist_inp_{cache_tag}_{S}_{u}_{int(chemistry)}", fn)
+                inp = fn() if cache_tag is None else memo(f"hist_inp{prior_tag()}_{cache_tag}_{S}_{u}_{int(chemistry)}", fn)
                 played = sc[sc.index <= c]
                 if min(((played.home == t) | (played.away == t)).sum() for t in e.moves) < min_played:
                     return []
@@ -194,7 +194,7 @@ def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30
                     rows.append(row)
                 return rows
 
-            key = f"hist_ev{LOGIC}_{cache_tag}_{S}_{c}_{'_'.join(e.teams)}_{'_'.join(modes)}_{n_post}_{int(chemistry)}"
+            key = f"hist_ev{LOGIC}{prior_tag()}_{cache_tag}_{S}_{c}_{'_'.join(e.teams)}_{'_'.join(modes)}_{n_post}_{int(chemistry)}"
             out += one_event() if cache_tag is None else memo(key, one_event)
             if verbose:
                 print(f"{S} {'/'.join(e.teams)} c={c}: {e.n_players} players ({time.time() - t0:.0f}s)", flush=True)
@@ -262,7 +262,7 @@ def explain(ev_row, pos, s, names, info=None, limits=None, chemistry=False, cach
     S, c = ev_row.season, ev_row.cutoff
     u = [x for x in _fit_grid(S, n_grid) if x <= c][-1]
     fn = lambda: inputs_inseason(S, s, u, chemistry=chemistry, pos=pos, info=info)
-    inp = fn() if cache_tag is None else memo(f"hist_inp_{cache_tag}_{S}_{u}_{int(chemistry)}", fn)
+    inp = fn() if cache_tag is None else memo(f"hist_inp{prior_tag()}_{cache_tag}_{S}_{u}_{int(chemistry)}", fn)
     sc = season_scores(S)
     base = TeamModel(S, inp, sc[sc.index <= c], s)
     use = deploy.usage(base, pos)

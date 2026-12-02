@@ -52,3 +52,12 @@ def key_player(key):
 
 def key_season(key):
     return FIRST_SEASON + key % 10
+
+
+# usage term in the prior level of player effects (rapm.usage_covariate); validated in-season (evaluate.cv_usage)
+USAGE_PRIOR = True
+
+
+def prior_tag():
+    """Suffix of cache keys of fits that depend on the prior options (so caches of other settings are not reused)."""
+    return "_u" if USAGE_PRIOR else ""

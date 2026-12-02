@@ -8,6 +8,7 @@ project.inputs_final for projections.
 
 Change `tag` (e.g. to today's date) after adding games or refitting xG: a new tag means new cache entries.
 """
+from .config import prior_tag
 from . import cache, finishing, fm, meta, penalties, special
 
 
@@ -18,7 +19,7 @@ def final_model(years, tag, k=4, mu_rel=0.8, refresh=False, verbose=False, prior
     info = None
     if prior:
         info = cache.memo(f"info_{tag}", lambda ids: meta.player_info(sorted(ids)), list(names), refresh=refresh)
-    mfit = cache.memo(f"mfit{'_prior' if prior else ''}_{tag}", fm.fit_ll_fm, years, k=k, mu_rel=mu_rel,
+    mfit = cache.memo(f"mfit{'_prior' + prior_tag() if prior else ''}_{tag}", fm.fit_ll_fm, years, k=k, mu_rel=mu_rel,
                       verbose=verbose, info=info, refresh=refresh)
     s = finishing.shots_with_goalies(years)
     finfit = cache.memo(f"fin_g_{tag}", finishing.fit_finishing, s, refresh=refresh)            # descriptive
@@ -26,7 +27,7 @@ def final_model(years, tag, k=4, mu_rel=0.8, refresh=False, verbose=False, prior
                            *finishing.L_FIN_G_FX, refresh=refresh)                                # predictive
     s = finishing.attach_effects(s, finfit["phi"], finfit["gam"])
     fin, gk = finishing.season_tables(s, names)
-    ppfit = cache.memo(f"pp_{tag}", special.fit_pp, years, mfit["eff"], refresh=refresh)
+    ppfit = cache.memo(f"pp{prior_tag() if prior else ''}_{tag}", special.fit_pp, years, mfit["eff"], refresh=refresh)
     ppo, pkd = special.pp_tables(ppfit, mfit["eff"], names)
     pos = cache.memo(f"pos_{tag}", meta.positions, years, refresh=refresh)
     penfit = cache.memo(f"pen_{tag}", penalties.fit_all, years, pos, names, refresh=refresh)

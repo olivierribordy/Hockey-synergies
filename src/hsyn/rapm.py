@@ -186,7 +186,7 @@ def penalty_prior(Q, nC, D, A, r, lam0, lam1):
                     [None, Bbx.T, None, None, Bxx]]).tocsr()
 
 
-def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None, usage=False):
+def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None, usage=None):
     """Log-link RAPM (penalized quasi-Poisson IRLS, penalty (mu0/3600) * P_add, carryover context).
 
     Effects are on the log scale: rate = mu0 exp(sum o_i - sum d_j + context). Returns DataFrame(key, off, dfn).
@@ -195,7 +195,10 @@ def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None, us
     "prior" = dict(theta_off, m_off, theta_dfn, m_dfn).
     l1_cur: smoothing of the transition into the last season (scaled_transitions); None = l1.
     usage: the prior level also depends on usage (usage_covariate): beta ~ m r + g u; attrs "prior" gets g_off, g_dfn.
+    None = config.USAGE_PRIOR. Only with info.
     """
+    if usage is None:
+        from .config import USAGE_PRIOR as usage
     r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
     Q, nC = len(keys), len(cc)
