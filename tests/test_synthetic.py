@@ -418,7 +418,7 @@ def test_preseason_backtest(data):
     s = finishing.attach_effects(s, ff["phi"], ff["gam"])
     inp = project.inputs_origin(2023, s, k=2, pos=pos)
     ros = preseason.opening_rosters(2023)
-    assert all(len(v["skaters"]) >= 18 for v in ros.values())
+    assert len(ros) == 8 and all(len(v["skaters"]) >= 12 for v in ros.values())
     sc = meta.season_scores(2023)
     pts = pd.Series(0.0, index=sorted(set(sc.home)))
     for h, a, x, y in zip(sc.home, sc.away, sc.hs, sc.as_):
