@@ -8,7 +8,7 @@ import pandas as pd
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from .rows import context, design_ps, diff_matrix, load_ev, load_ev2, penalty, player_block
+from .rows import context, design_ps, diff_matrix, load_ev, load_ev2, penalty, player_block, ps_codes
 
 # Hyperparameters of the pooled 5v5 model (section 11, chosen by CV)
 L0, L1 = 1e4, 3e5
@@ -124,6 +124,36 @@ def prior_design(keys, info, center=AGE_CENTER):
     return A, r
 
 
+def usage_covariate(r, keys, pos, min_gp=5, lo=-1.5, hi=1.0):
+    """Usage of every player-season of `keys` in rows r: u = log(5v5 TOI per game played / median of the
+    position-season), median over player-seasons with >= min_gp games, clipped to [lo, hi]. The coach's
+    deployment as information on the player (the usage term of the prior level)."""
+    c, i = ps_codes(r.off, r.season)
+    d = pd.DataFrame(dict(key=c, dur=r.dur.values[i], game=r.game.values[i]))
+    t = d.groupby("key").agg(toi=("dur", "sum"), gp=("game", "nunique"))
+    t["tpg"] = t.toi / t.gp
+    t["grp"] = [f"{pos.get(int(k // 10), 'F')}{k % 10}" for k in t.index]
+    med = t[t.gp >= min_gp].groupby("grp").tpg.median()
+    u = np.log(t.tpg / t.grp.map(med).fillna(t.tpg.median())).clip(lo, hi)
+    return u.reindex(keys).fillna(0.0).values
+
+
+def level_design(rk, u=None):
+    """Columns of the prior level beta ~ R m: rookie indicator, and usage if given."""
+    return rk[:, None] if u is None else np.c_[rk, u]
+
+
+def _prior_attrs(x, k, p):
+    """theta / m / g of both blocks from the prior coefficients x = [(theta, m[, g])_off, (theta, m[, g])_dfn]."""
+    out = {}
+    for b, c in enumerate(("off", "dfn")):
+        y = x[b * (k + p):(b + 1) * (k + p)]
+        out[f"theta_{c}"], out[f"m_{c}"] = y[:k], y[k]
+        if p > 1:
+            out[f"g_{c}"] = y[k + 1]
+    return out
+
+
 def scaled_transitions(keys, D, A=None, l1=L1, l1_cur=None):
     """Own smoothing for the transitions INTO the last season of `keys` (the current season in-season):
     rows of D (and A) whose later season is the last one are scaled by sqrt(l1_cur / l1), so that the penalty
@@ -138,13 +168,16 @@ def scaled_transitions(keys, D, A=None, l1=L1, l1_cur=None):
 
 def penalty_prior(Q, nC, D, A, r, lam0, lam1):
     """Penalty for [beta_off, beta_dfn, context, (theta, m)_off, (theta, m)_dfn]:
-    per block lam0 ||beta - m r||^2 + lam1 ||D beta - A theta||^2, context unpenalized."""
+    per block lam0 ||beta - R m||^2 + lam1 ||D beta - A theta||^2, context unpenalized.
+    r: rookie indicator (R = r), or a matrix of level covariates (level_design: rookie, usage)."""
+    R = r[:, None] if r.ndim == 1 else r
+    p = R.shape[1]
     Bbb = (lam0 * sp.identity(Q) + lam1 * (D.T @ D)).tocsr()
-    Bbx = sp.hstack([-lam1 * sp.csr_matrix(D.T @ A), -lam0 * sp.csr_matrix(r[:, None])]).tocsr()
+    Bbx = sp.hstack([-lam1 * sp.csr_matrix(D.T @ A), -lam0 * sp.csr_matrix(R)]).tocsr()
     k = A.shape[1]
     eps = 1e-4 * lam0                                    # keeps theta / m identified (one season: no changes to fit)
-    Bxx = (sp.block_diag([lam1 * sp.csr_matrix(A.T @ A), sp.csr_matrix([[lam0 * r @ r]])])
-           + eps * sp.identity(k + 1)).tocsr()
+    Bxx = (sp.block_diag([lam1 * sp.csr_matrix(A.T @ A), sp.csr_matrix(lam0 * (R.T @ R))])
+           + eps * sp.identity(k + p)).tocsr()
     Zc = sp.csr_matrix((nC, nC))
     return sp.bmat([[Bbb, None, None, Bbx, None],
                     [None, Bbb, None, None, Bbx],
@@ -153,7 +186,7 @@ def penalty_prior(Q, nC, D, A, r, lam0, lam1):
                     [None, Bbx.T, None, None, Bxx]]).tocsr()
 
 
-def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None):
+def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None, usage=False):
     """Log-link RAPM (penalized quasi-Poisson IRLS, penalty (mu0/3600) * P_add, carryover context).
 
     Effects are on the log scale: rate = mu0 exp(sum o_i - sum d_j + context). Returns DataFrame(key, off, dfn).
@@ -161,6 +194,7 @@ def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None):
     info: meta.player_info -> prior with age drift and rookie mean (prior_design); the result then has attrs
     "prior" = dict(theta_off, m_off, theta_dfn, m_dfn).
     l1_cur: smoothing of the transition into the last season (scaled_transitions); None = l1.
+    usage: the prior level also depends on usage (usage_covariate): beta ~ m r + g u; attrs "prior" gets g_off, g_dfn.
     """
     r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
@@ -168,7 +202,11 @@ def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None):
     e, Y, ic = r.dur.values / 3600, r.y.values, 2 * Q
     if info is not None:
         A, rk = prior_design(keys, info)
-        X = sp.hstack([X, sp.csr_matrix((X.shape[0], 2 * (A.shape[1] + 1)))]).tocsr()
+        if usage:
+            from .meta import positions
+            rk = level_design(rk, usage_covariate(r, keys, positions(years)))
+        p = 1 if rk.ndim == 1 else rk.shape[1]
+        X = sp.hstack([X, sp.csr_matrix((X.shape[0], 2 * (A.shape[1] + p)))]).tocsr()
     else:
         A = None
     D, A = scaled_transitions(keys, diff_matrix(keys), A, l1, l1_cur)
@@ -186,9 +224,7 @@ def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None):
             break
     out = pd.DataFrame(dict(key=keys, off=beta[:Q], dfn=beta[Q:2 * Q]))
     if info is not None:
-        x = beta[2 * Q + nC:]
-        k = A.shape[1]
-        out.attrs["prior"] = dict(theta_off=x[:k], m_off=x[k], theta_dfn=x[k + 1:2 * k + 1], m_dfn=x[2 * k + 1])
+        out.attrs["prior"] = _prior_attrs(beta[2 * Q + nC:], A.shape[1], p)
     return out
 
 

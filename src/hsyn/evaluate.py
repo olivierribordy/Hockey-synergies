@@ -392,7 +392,7 @@ def calibration(BT, model, bins=10):
 
 # ----------------------------------------------------------------------------- in-season smoothing (l1_cur)
 
-def inseason_heldout(S, frac, l1_cur=None, info=None, chemistry=False, k=4, kappa=0.8):
+def inseason_heldout(S, frac, l1_cur=None, info=None, chemistry=False, k=4, kappa=0.8, usage=False):
     """Held-out fit of the rest of season S from a model fitted on seasons <= S cut after a fraction `frac` of
     S's games, with smoothing l1_cur on the transition into S (None = L1).
 
@@ -409,10 +409,10 @@ def inseason_heldout(S, frac, l1_cur=None, info=None, chemistry=False, k=4, kapp
     upto = int(games[int(frac * len(games)) - 1])
     years = list(range(FIRST_SEASON, S + 1))
     if chemistry:
-        m = fit_ll_fm(years, k=k, mu_rel=kappa, upto=upto, info=info, l1_cur=l1_cur)
+        m = fit_ll_fm(years, k=k, mu_rel=kappa, upto=upto, info=info, l1_cur=l1_cur, usage=usage)
         eff5, U = m["eff"], m["U"]
     else:
-        eff5, U = fit_ll(years, upto=upto, info=info, l1_cur=l1_cur), None
+        eff5, U = fit_ll(years, upto=upto, info=info, l1_cur=l1_cur, usage=usage), None
     eff = pd.DataFrame(dict(off=_season_slice(eff5.key, eff5.off, S), dfn=_season_slice(eff5.key, eff5.dfn, S)))
     eff = eff.combine_first(_forecast5(eff5, S, info))
     r = load_ev2([S], "xg")
@@ -427,8 +427,8 @@ def inseason_heldout(S, frac, l1_cur=None, info=None, chemistry=False, k=4, kapp
     b = _irls_offset(C, Y, e, 1e-8 * sp.identity(C.shape[1]).tocsr(), f, b0)
     mu = e * np.exp(C @ b + f)
     dev = 2 * np.sum(np.where(Y > 0, Y * np.log(np.where(Y > 0, Y, 1) / mu), 0.0) - (Y - mu))
-    return dict(S=S, frac=frac, l1_cur=l1_cur if l1_cur is not None else L1, upto=upto,
-                deviance=float(dev), hours=float(e.sum()), rows=len(r))
+    return dict(S=S, frac=frac, l1_cur=l1_cur if l1_cur is not None else L1, upto=upto, usage=usage,
+                deviance=float(dev), hours=float(e.sum()), rows=len(r), prior=dict(eff5.attrs.get("prior", {})))
 
 
 def cv_l1_cur(seasons=(2023, 2024, 2025), fracs=(0.25, 0.5), grid=(3e5, 1e5, 3e4, 1e4), info=None,
@@ -512,3 +512,29 @@ def optimizer_split(S, finfit, penfit, pos, s, teams=None, info=None, chemistry=
                     print(f"l_pp={lp} {T} half {h}: in {v_in - v0_in:+.3f}  out {v_out - v0_out:+.3f} "
                           f"({time.time() - t0:.0f}s)", flush=True)
     return pd.DataFrame(out)
+
+
+def cv_usage(seasons=(2023, 2024, 2025), fracs=(0.1, 0.25, 0.5), info=None, chemistry=False, verbose=True,
+             cache_tag=None):
+    """Rolling-origin test of the usage term of the prior level: held-out deviance of the rest of each season
+    (inseason_heldout) with and without it. Returns the table (with the estimated g_off, g_dfn) and the paired
+    total / mean / se of the deviance difference (usage - none; negative = better)."""
+    from .cache import memo
+    rows = []
+    for S in seasons:
+        for fr in fracs:
+            for u in (False, True):
+                t0 = time.time()
+                fn = lambda: inseason_heldout(S, fr, None, info, chemistry, usage=u)
+                res = fn() if cache_tag is None else memo(f"usage_{cache_tag}_{S}_{fr}_{int(u)}_{int(chemistry)}", fn)
+                g = res["prior"]
+                rows.append(dict(S=S, frac=fr, usage=u, deviance=res["deviance"], hours=res["hours"],
+                                 g_off=g.get("g_off", np.nan), g_dfn=g.get("g_dfn", np.nan)))
+                if verbose:
+                    print(f"S={S} frac={fr} usage={u}: dev/h {res['deviance'] / res['hours']:.5f}  "
+                          f"g_off {rows[-1]['g_off']:+.4f}  g_dfn {rows[-1]['g_dfn']:+.4f} ({time.time() - t0:.0f}s)",
+                          flush=True)
+    t = pd.DataFrame(rows)
+    p = t.pivot_table(index=["S", "frac"], columns="usage", values="deviance")
+    d = p[True] - p[False]
+    return t, pd.Series(dict(total=d.sum(), mean=d.mean(), se=d.std(ddof=1) / np.sqrt(len(d)), n=len(d)))

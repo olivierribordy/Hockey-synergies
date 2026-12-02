@@ -10,7 +10,8 @@ import pandas as pd
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
-from .rapm import L0, L1, penalty_prior, prior_design, scaled_transitions, solve_pcg
+from .rapm import (L0, L1, _prior_attrs, level_design, penalty_prior, prior_design, scaled_transitions,
+                   solve_pcg, usage_covariate)
 from .rows import design_ps, diff_matrix, incidence, load_ev2, pair_MB, penalty, player_block
 
 
@@ -63,7 +64,7 @@ def top_directions(M, players, k=6, names=None, teams=None, n_show=8):
 
 
 def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=L0, l1=L1, upto=None, info=None,
-              l1_cur=None):
+              l1_cur=None, usage=False):
     """Log-link RAPM + offensive low-rank synergy (Lambda = I) with spectral initialization.
 
     Objective: sum(mu - Y*eta) + 1/2 beta' Pl beta + mu_u/2 ||U||^2,  eta = X beta + f(U).
@@ -73,6 +74,7 @@ def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=
     upto: game-ID cutoff (games after it are ignored).
     info: meta.player_info -> age drift and rookie prior (as rapm.fit_ll); eff.attrs["prior"] holds the estimates.
     l1_cur: smoothing of the transition into the last season (rapm.scaled_transitions); None = l1.
+    usage: usage term in the prior level (rapm.fit_ll).
     """
     r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
@@ -80,7 +82,11 @@ def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=
     e, Y, ic = r.dur.values / 3600, r.y.values, 2 * Q
     if info is not None:
         A, rk = prior_design(keys, info)
-        X = sp.hstack([X, sp.csr_matrix((X.shape[0], 2 * (A.shape[1] + 1)))]).tocsr()
+        if usage:
+            from .meta import positions
+            rk = level_design(rk, usage_covariate(r, keys, positions(years)))
+        p = 1 if rk.ndim == 1 else rk.shape[1]
+        X = sp.hstack([X, sp.csr_matrix((X.shape[0], 2 * (A.shape[1] + p)))]).tocsr()
     else:
         A = None
     D, A = scaled_transitions(keys, diff_matrix(keys), A, l1, l1_cur)
@@ -127,8 +133,7 @@ def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=
             print(f"it {it}: O {O:.2f}  sd(f) {f.std():.4f}  norms {np.linalg.norm(U, axis=0).round(3)}")
     eff = pd.DataFrame(dict(key=keys, off=beta[:Q], dfn=beta[Q:2 * Q]))
     if info is not None:
-        x, kk = beta[2 * Q + nC:], A.shape[1]
-        eff.attrs["prior"] = dict(theta_off=x[:kk], m_off=x[kk], theta_dfn=x[kk + 1:2 * kk + 1], m_dfn=x[2 * kk + 1])
+        eff.attrs["prior"] = _prior_attrs(beta[2 * Q + nC:], A.shape[1], p)
     return dict(eff=eff, U=pd.DataFrame(U, index=players), lam_over=vals / 3600)
 
 

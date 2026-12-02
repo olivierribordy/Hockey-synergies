@@ -394,3 +394,17 @@ def test_history_moves_and_validation(tmp_path):
                          verbose=False, modes=("coach", "coach_xg"))
     assert len(v) >= 2 and np.isfinite(v.pred_coach).all() and np.isfinite(v.obs_g).all()
     assert np.isfinite(v.pred_coach_xg).all()
+
+
+def test_usage_prior(data):
+    rng = np.random.default_rng(0)
+    players = np.unique(rows.load_ev2(YRS).off.explode().astype(int))
+    info = pd.DataFrame(dict(birth=pd.Timestamp("1995-01-01") + pd.to_timedelta(rng.integers(0, 4000, len(players)), "D"),
+                             debut=2021), index=players)
+    a = rapm.fit_ll(YRS, info=info)
+    b = rapm.fit_ll(YRS, info=info, usage=True)
+    pr = b.attrs["prior"]
+    assert np.isfinite(pr["g_off"]) and np.isfinite(pr["g_dfn"]) and "g_off" not in a.attrs["prior"]
+    assert np.allclose(a.attrs["prior"]["theta_off"], pr["theta_off"], atol=0.05)
+    t, summ = evaluate.cv_usage(seasons=(2023,), fracs=(0.5,), info=info, verbose=False)
+    assert len(t) == 2 and np.isfinite(summ["total"])
