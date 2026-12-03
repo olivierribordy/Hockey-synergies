@@ -118,7 +118,9 @@ def check(st, fen, pbp, box):
     match     share of events whose situationCode skater counts match the stint
     goals_ok  stint goals == official score (shootout winner +1 allowed)
     bad_s     seconds in impossible stints
-    ok        dtoi <= 60 and match >= .96 and goals_ok and bad_s <= 60
+    ok        dtoi <= 60 and goals_ok and bad_s <= 60 (the shifts themselves: totals, timing of goals, consistency)
+    match_ok  match >= .96 -- informative only: the play-by-play situation codes are unreliable in some seasons
+              (2019-20: 114 games with exact TOI and goals but match ~0.68), and strengths come from the stints
     """
     toi = pd.Series(dtype=float)
     for col in ("H", "A"):
@@ -134,4 +136,4 @@ def check(st, fen, pbp, box):
     goals_ok = dg == (0, 0) or (so and sorted(dg) == [0, 1])
     bad_s = int(st.dur[impossible(st)].sum())
     return dict(dtoi=dtoi, match=match, goals_ok=goals_ok, bad_s=bad_s,
-                ok=bool(np.isfinite(dtoi) and dtoi <= 60 and match >= .96 and goals_ok and bad_s <= 60))
+                ok=bool(np.isfinite(dtoi) and dtoi <= 60 and goals_ok and bad_s <= 60), match_ok=bool(match >= .96))

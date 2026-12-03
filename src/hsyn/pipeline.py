@@ -1,4 +1,5 @@
 """Per-game processing and season runs (notebook sections 5-6)."""
+import numpy as np
 import pandas as pd
 import requests
 from tqdm.auto import tqdm
@@ -27,7 +28,7 @@ def process_game(g, sess):
             sh2 = html_shifts(g, pbp, sess)
             if sh2:
                 st2, fen2, c2 = _build(pbp, sh2, box)
-                if c2["ok"] or c2["match"] > c["match"]:
+                if c2["ok"] or (c2["dtoi"] < c["dtoi"] if np.isfinite(c2["dtoi"]) else False):
                     st, fen, c = st2, fen2, dict(c2, source="html")
         except Exception:
             pass
