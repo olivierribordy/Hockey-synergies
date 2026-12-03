@@ -87,3 +87,12 @@ def test_key_encoding_roundtrip():
     p, y = np.array([8478402, 8477934, 1]), np.array([2015, 2026, 2099])
     k = config.ps_key(p, y)
     assert (config.key_player(k) == p).all() and (config.key_season(k) == y).all()
+
+
+def test_mmss_tolerant_and_end_from_duration():
+    assert stints.mmss("12:34") == 754 and np.isnan(stints.mmss("")) and np.isnan(stints.mmss(None))
+    pbp = dict(rosterSpots=[dict(playerId=1, positionCode="C")], plays=[], homeTeam=dict(id=10))
+    sh = [dict(playerId=1, teamId=10, typeCode=517, period=1, startTime="01:00", endTime="", duration="00:45"),
+          dict(playerId=1, teamId=10, typeCode=517, period=1, startTime="", endTime="03:00", duration="00:30")]
+    df = stints.shifts_df(pbp, sh)
+    assert len(df) == 1 and df.start.iloc[0] == 60 and df.end.iloc[0] == 105

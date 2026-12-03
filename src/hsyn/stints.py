@@ -13,9 +13,12 @@ FLIP = {"O": "D", "D": "O", "N": "N"}
 
 
 def mmss(s):
-    """'MM:SS' -> seconds."""
-    m, x = s.split(":")
-    return 60 * int(m) + int(x)
+    """'MM:SS' -> seconds; NaN if missing or malformed (some 2019-20 / 2020-21 shift rows)."""
+    try:
+        m, x = str(s).split(":")
+        return 60 * int(m) + int(x)
+    except (ValueError, TypeError):
+        return np.nan
 
 
 def gsec(period, t):
@@ -46,7 +49,9 @@ def shifts_df(pbp, sh):
     df = df[(df.typeCode == 517) & df.duration.notna() & ~df.period.isin(so)].copy()
     df["start"] = [gsec(p, t) for p, t in zip(df.period, df.startTime)]
     df["end"] = [gsec(p, t) for p, t in zip(df.period, df.endTime)]
-    df = df[df.end > df.start]
+    dur = np.array([mmss(d) for d in df.duration], float)
+    df["end"] = df.end.fillna(df.start + dur)                 # missing end time: start + duration
+    df = df[df.start.notna() & df.end.notna() & (df.end > df.start)]
     df["pos"] = df.playerId.map(pos)
     df["side"] = np.where(df.teamId == pbp["homeTeam"]["id"], "H", "A")
     return df[["playerId", "side", "pos", "period", "start", "end"]]
@@ -118,9 +123,9 @@ def check(st, fen, pbp, box):
     toi = pd.Series(dtype=float)
     for col in ("H", "A"):
         toi = toi.add(st.explode(col).groupby(col).dur.sum(), fill_value=0)
-    off = {p["playerId"]: mmss(p["toi"]) for side in ("homeTeam", "awayTeam")
+    off = {p["playerId"]: mmss(p.get("toi")) for side in ("homeTeam", "awayTeam")
            for grp in ("forwards", "defense") for p in box["playerByGameStats"][side][grp]}
-    dtoi = max(abs(toi.get(k, 0) - v) for k, v in off.items())
+    dtoi = max((abs(toi.get(k, 0) - v) for k, v in off.items() if np.isfinite(v)), default=np.nan)
     e = fen.dropna(subset=["sit"])
     match = ((st.nA.values[e.stint] == e.sit.str[1].astype(int).values) &
              (st.nH.values[e.stint] == e.sit.str[2].astype(int).values)).mean()
@@ -129,4 +134,4 @@ def check(st, fen, pbp, box):
     goals_ok = dg == (0, 0) or (so and sorted(dg) == [0, 1])
     bad_s = int(st.dur[impossible(st)].sum())
     return dict(dtoi=dtoi, match=match, goals_ok=goals_ok, bad_s=bad_s,
-                ok=bool(dtoi <= 60 and match >= .96 and goals_ok and bad_s <= 60))
+                ok=bool(np.isfinite(dtoi) and dtoi <= 60 and match >= .96 and goals_ok and bad_s <= 60))

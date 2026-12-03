@@ -5,7 +5,7 @@ from tqdm.auto import tqdm
 
 from . import config
 from .features import add_context, events_full, prev_event_features, shot_geometry, strength_from_stints
-from .fetch import fetch_cached
+from .fetch import fetch_cached, html_shifts
 from .stints import FEN, attach, build_stints, check, impossible, shifts_df
 
 
@@ -14,11 +14,29 @@ def process_game(g, sess):
 
     Strength features and the `stint` key use positional indices into the unfiltered stint table,
     so they are computed before impossible stints are removed. (game, stint) links shots to stints.
+    If the shift-chart API's shifts fail the checks, the game is rebuilt from the HTML TOI reports and the
+    better version is kept (checks get source='html').
     """
     got = fetch_cached(g, sess)
     if got is None:
         return None
     pbp, sh, box = got
+    st, fen, c = _build(pbp, sh, box)
+    if not c["ok"]:                                       # API shifts fail the checks: try the HTML TOI reports
+        try:
+            sh2 = html_shifts(g, pbp, sess)
+            if sh2:
+                st2, fen2, c2 = _build(pbp, sh2, box)
+                if c2["ok"] or c2["match"] > c["match"]:
+                    st, fen, c = st2, fen2, dict(c2, source="html")
+        except Exception:
+            pass
+    st = st[~impossible(st)]
+    return st.assign(game=g), fen.assign(game=g), c
+
+
+def _build(pbp, sh, box):
+    """Stints, shots and checks of one game from a given shift table (unfiltered stints)."""
     st = build_stints(shifts_df(pbp, sh))
     ev = events_full(pbp)
     fen, fo = ev[ev.type.isin(FEN)].copy(), ev[ev.type == "faceoff"]
@@ -27,9 +45,7 @@ def process_game(g, sess):
     fen = prev_event_features(pbp, fen)
     fen = strength_from_stints(st, fen)
     st["stint"] = st.index
-    c = check(st, fen, pbp, box)
-    st = st[~impossible(st)]
-    return st.assign(game=g), fen.assign(game=g), c
+    return st, fen, check(st, fen, pbp, box)
 
 
 def run_season(year, n_games=1312):
