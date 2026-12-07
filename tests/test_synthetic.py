@@ -431,3 +431,49 @@ def test_preseason_backtest(data):
     assert np.isfinite(res["table"][["static", "roster"]].values).all()
     summ = preseason.summarize([res["table"]])
     assert summ.loc["static", "dMSE"] == 0
+
+
+def test_block_model_matches_team_model(data):
+    from hsyn import deploy, penalties
+    pos = meta.positions(YRS)
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    inp = project.inputs_final(2023, m, special.fit_pp(YRS, m["eff"]), ff, penalties.fit_all(YRS, pos), pos)
+    base = project.TeamModel(2023, inp, meta.season_scores(2023), s)
+    fut = meta.season_scores(2023)[["home", "away"]].head(40)
+    bm = project.BlockModel(base)
+    for g, h, a in zip(fut.index, fut.home, fut.away):
+        assert np.allclose(bm.lam_game(g, h, a), base.lam(h, a))
+    st = dict(O5=base.O5["T1"] + 0.1, G=base.G["T1"] * 1.05, PD=base.PD["T1"] * 1.1)
+    m2 = deploy.with_deployment(base, None, st, team="T1")
+    blocks = project.team_blocks(fut, 2)
+    bm = project.BlockModel(base, {"T1": blocks["T1"]}, {"T1": [{}, st]})
+    for g, h, a in zip(fut.index, fut.home, fut.away):
+        later = "T1" in (h, a) and blocks["T1"][g] == 1
+        assert np.allclose(bm.lam_game(g, h, a), (m2 if later else base).lam(h, a))
+    p1 = project.simulate(meta.season_scores(2023).groupby("home").size().rename("gp").to_frame()
+                          .assign(pts=0, otl=0), fut, bm, NS=200)
+    assert p1.shape == (200, 8)
+
+
+def test_preseason_oracle_and_missed(data):
+    from hsyn import preseason
+    pos = meta.positions(YRS)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    inp = project.inputs_origin(2023, s, k=2, pos=pos)
+    sc = meta.season_scores(2023)
+    pts = pd.Series(0.0, index=sorted(set(sc.home)))
+    for h, a, x, y in zip(sc.home, sc.away, sc.hs, sc.as_):
+        pts[h if x > y else a] += 2
+    final = pd.DataFrame(dict(pts=pts, div=list("AABBCCDD"), conf=list("EEEEWWWW")), index=pts.index)
+    final["clinch"] = np.where(final.pts.rank(ascending=False) <= 6, "x", None)
+    res = preseason.backtest(2023, inp, s, pos, final, sc[["home", "away"]], tau=0.2, NS=300, oracle_blocks=2)
+    assert "roster_oracle" in res["table"] and np.isfinite(res["table"].roster_oracle).all()
+    ros = preseason.opening_rosters(2023)
+    star = sorted(ros["T1"]["skaters"])[0]
+    br = preseason.missed_block_rosters(ros, {"T1": {star: 10}}, n_games=28, n_blocks=2)   # block mids 7, 21
+    assert star not in br["T1"][0]["skaters"] and star in br["T1"][1]["skaters"]

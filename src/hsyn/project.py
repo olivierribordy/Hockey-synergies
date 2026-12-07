@@ -389,10 +389,67 @@ def ot_rate_shrunk(st0, S, n0=400):
     return (n * ot_rate(st0) + n0 * ot_rate(prev)) / (n + n0)
 
 
+class BlockModel:
+    """Team strengths that change during the season (injuries, returns): for team T and game g, the strengths
+    block_st[T][game_block[T][g]] (dicts over O5, D5, OP, DP, F, G, PD, PT) replace the base model's; any
+    component or game not given keeps the base value. Rates use exactly TeamModel.lam's formula."""
+    KEYS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
+
+    def __init__(self, base, game_block=None, block_st=None):
+        self.base, self.game_block, self.block_st = base, game_block or {}, block_st or {}
+        self.teams = base.teams
+
+    def _st(self, T, g):
+        b = self.game_block.get(T, {}).get(g)
+        return {} if b is None else self.block_st[T][b]
+
+    def _get(self, T, st, k, default):
+        if k in st and st[k] is not None and np.isfinite(st[k]):
+            return st[k]
+        ser = getattr(self.base, k, None)
+        return default if ser is None else ser.get(T, default)
+
+    def lam_game(self, g, h, a):
+        """Expected goals (home, away) of game g between h and a."""
+        m, ls = self.base, self.base.ls
+        sh, sa = self._st(h, g), self._st(a, g)
+        v = lambda T, st, k, d: self._get(T, st, k, d)
+        if m.PD is None:
+            tpp = lambda x, sx, y, sy: m.T_PP
+        else:
+            mD, mT = m._cen["PD"], m._cen["PT"]
+            tpp = lambda x, sx, y, sy: m.T_PP * 0.5 * (v(x, sx, "PD", mD) + v(y, sy, "PT", mT)) / (0.5 * (mD + mT))
+        xh = (ls["mu"][1] * np.exp(v(h, sh, "O5", 0) - v(a, sa, "D5", 0)) * ls["T5"] / 60
+              + m.base_pp * np.exp(v(h, sh, "OP", 0) - v(a, sa, "DP", 0)) * tpp(h, sh, a, sa) / 60) \
+            * v(h, sh, "F", 1) * v(a, sa, "G", 1)
+        xa = (ls["mu"][0] * np.exp(v(a, sa, "O5", 0) - v(h, sh, "D5", 0)) * ls["T5"] / 60
+              + m.base_pp * np.exp(v(a, sa, "OP", 0) - v(h, sh, "DP", 0)) * tpp(a, sa, h, sh) / 60) \
+            * v(a, sa, "F", 1) * v(h, sh, "G", 1)
+        return m.c * xh + m.other[0], m.c * xa + m.other[1]
+
+    def rating(self):
+        return self.base.rating()
+
+
+def team_blocks(fut, n_blocks):
+    """For each team, its games of `fut` in order (by date if given, else by game ID) split into n_blocks blocks of
+    (almost) equal length: {team: {game: block}}."""
+    f = fut.sort_values("date") if "date" in fut else fut.sort_index()
+    out = {}
+    for T in set(f.home) | set(f.away):
+        gs = f.index[(f.home == T) | (f.away == T)]
+        out[T] = {g: min(i * n_blocks // max(len(gs), 1), n_blocks - 1) for i, g in enumerate(gs)}
+    return out
+
+
 def simulate(st0, fut, model, NS=10_000, seed=0, tau=None):
-    """Final points (NS x teams, in st0 order) from current standings st0 and remaining games fut (home, away)."""
+    """Final points (NS x teams, in st0 order) from current standings st0 and remaining games fut (home, away;
+    indexed by game). model: TeamModel, or BlockModel (strengths varying by game)."""
     T_idx = {t: i for i, t in enumerate(st0.index)}
-    lh, la = map(np.array, zip(*[model.lam(h, a) for h, a in zip(fut.home, fut.away)]))
+    if hasattr(model, "lam_game"):
+        lh, la = map(np.array, zip(*[model.lam_game(g, h, a) for g, h, a in zip(fut.index, fut.home, fut.away)]))
+    else:
+        lh, la = map(np.array, zip(*[model.lam(h, a) for h, a in zip(fut.home, fut.away)]))
     tau = ot_rate(st0) if tau is None else tau
     p0, pH = skellam.pmf(0, lh, la), skellam.sf(0, lh, la)                  # P(D = 0), P(D > 0)
     tau_g = np.clip(p0 * tau / p0.mean(), 0, 0.5)

@@ -15,7 +15,7 @@ import pandas as pd
 
 from . import deploy
 from .meta import season_scores
-from .project import TeamModel, playoff_probs, simulate
+from .project import BlockModel, TeamModel, playoff_probs, simulate, team_blocks
 from .rows import read_stints
 
 RELOCATED = {"UTA": "ARI"}           # new team code -> predecessor (previous season's data)
@@ -86,35 +86,118 @@ def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, verbo
     br = deploy.with_replacement(base, use)
     ros = opening_rosters(S, n_games)
     gs = starts(S - 1)
-    m, moves, deps = base, {}, {}
+    m, moves, deps, ctx = base, {}, {}, {}
     for T in sorted(ros):
         if T not in base.teams:
             continue
         coach0 = deploy.from_recent(base, T, pos)
         before = deploy.redeploy(base, T, pos, use=use, before=coach0, limits=limits)
         prev = set(use.index[use.team == T])
-        gpT = ros[T].get("gp", {})                               # regulars: most games in the first n_games
-        dressed = set()
-        for P_, n_ in (("F", 12), ("D", 6)):
-            c = sorted((i for i in ros[T]["skaters"] if pos.get(i) == P_),
-                       key=lambda i: (-gpT.get(i, 0), -use["all"].get(i, 0.0)))
-            dressed |= set(c[:n_])
-        g_now, g_before = set(ros[T]["goalies"]), set(before.goalies)
-        out = sorted((prev - dressed) | (g_before - g_now))
-        inc = sorted((dressed - prev) | (g_now - g_before))
-        after = deploy.redeploy(base, T, pos, out=out, inc=inc, dressed=dressed, use=use, before=coach0,
-                                limits=limits)
-        if g_now:                                                # goalie shares from last season's starts + 5
-            wg = {g_: gs.get(g_, 0) + 5.0 for g_ in g_now}
-            tot = sum(wg.values())
-            after.goalies = {g_: v / tot for g_, v in wg.items()}
-        st = deploy.anchored(base, br, after, before, team=T)
+        dressed = _regulars(ros[T]["skaters"], pos, use, ros[T].get("gp", {}))   # most games in the first n_games
+        st, after, out, inc = _after(base, br, use, pos, T, coach0, before, prev, dressed, ros[T]["goalies"], gs,
+                                     limits)
         m = deploy.with_deployment(m, None, st, team=T)
         moves[T] = dict(out=out, **{"in": inc})
         deps[T] = (before, after)
+        ctx[T] = dict(coach0=coach0, before=before, prev=prev)
         if verbose:
             print(f"{T}: {len(out)} out, {len(inc)} in")
-    return dict(static=base, roster=m, moves=moves, deployments=deps)
+    return dict(static=base, roster=m, moves=moves, deployments=deps, ctx=ctx, use=use, br=br, gs=gs)
+
+
+def _after(base, br, use, pos, T, coach0, before, prev, dressed, goalies, gs, limits):
+    """Anchored strengths of team T with skaters `dressed` and goalies `goalies` (start shares from last season's
+    starts + 5), redeployed in coach mode from its end-of-season deployment. -> (strengths, deployment, out, in)."""
+    g_now, g_before = set(goalies), set(before.goalies)
+    out = sorted((prev - set(dressed)) | (g_before - g_now))
+    inc = sorted((set(dressed) - prev) | (g_now - g_before))
+    after = deploy.redeploy(base, T, pos, out=out, inc=inc, dressed=set(dressed), use=use, before=coach0,
+                            limits=limits)
+    if g_now:
+        wg = {g_: gs.get(g_, 0) + 5.0 for g_ in g_now}
+        tot = sum(wg.values())
+        after.goalies = {g_: v / tot for g_, v in wg.items()}
+    return deploy.anchored(base, br, after, before, team=T), after, out, inc
+
+
+def _regulars(cands, pos, use, games=None, nF=12, nD=6):
+    """12 F / 6 D among `cands`: most games (if given), then most usage."""
+    games = games or {}
+    out = set()
+    for P_, n_ in (("F", nF), ("D", nD)):
+        c = sorted((i for i in cands if pos.get(i) == P_), key=lambda i: (-games.get(i, 0), -use["all"].get(i, 0.0)))
+        out |= set(c[:n_])
+    return out
+
+
+def oracle_block_rosters(S, fut, n_blocks=4):
+    """Real availability by block: for each team and block of its games of S, the skaters (with their games in the
+    block) and goalies who played for it, among players whose first team of S is this one (mid-season arrivals by
+    trade excluded). -> {team: [dict(skaters={id: games}, goalies=set), ...]}."""
+    blocks = team_blocks(fut, n_blocks)
+    st, sc = read_stints(S), season_scores(S)
+    first_team = {}
+    rows = []
+    for col, side, g_ in (("H", "home", False), ("A", "away", False), ("HG", "home", True), ("AG", "away", True)):
+        e = st[["game", col]].explode(col).dropna().drop_duplicates()
+        e["team"] = sc[side].reindex(e.game).values
+        e["goalie"] = g_
+        rows.append(e.rename(columns={col: "p"}))
+    e = pd.concat(rows).astype({"p": np.int64}).sort_values("game")
+    for p, g, T in zip(e.p, e.game, e.team):
+        first_team.setdefault(int(p), T)
+    e = e[[first_team[int(p)] == T for p, T in zip(e.p, e.team)]]
+    out = {}
+    for T, d in e.groupby("team"):
+        bl = blocks.get(T, {})
+        res = [dict(skaters={}, goalies=set()) for _ in range(n_blocks)]
+        for p, g, gl in zip(d.p, d.game, d.goalie):
+            b = bl.get(g)
+            if b is None:
+                continue
+            if gl:
+                res[b]["goalies"].add(int(p))
+            else:
+                res[b]["skaters"][int(p)] = res[b]["skaters"].get(int(p), 0) + 1
+        out[T] = res
+    return out
+
+
+def missed_block_rosters(rosters, missed, n_games=82, n_blocks=4):
+    """Block rosters for a forecast: `rosters` = {team: dict(skaters=set, goalies=list)} (e.g. the active roster),
+    `missed` = {team: {player: expected games missed from the start of the season}}. A player is absent from a
+    block if he misses more than half of it. -> same structure as oracle_block_rosters."""
+    L_ = n_games / n_blocks
+    out = {}
+    for T, r in rosters.items():
+        mT = (missed or {}).get(T, {})
+        res = []
+        for b in range(n_blocks):
+            mid = (b + 0.5) * L_
+            ok = lambda i: mT.get(i, 0) <= mid
+            res.append(dict(skaters={i: 1 for i in r["skaters"] if ok(i)},
+                            goalies={g_ for g_ in r["goalies"] if ok(g_)}))
+        out[T] = res
+    return out
+
+
+def block_model(mods, block_rosters, fut, pos, limits=None, n_blocks=4):
+    """BlockModel from preseason_models' output and block rosters: per team and block, the regulars (12F / 6D by
+    games in the block, then usage) and goalies redeployed and anchored like 'roster'."""
+    base, use, br, gs = mods["static"], mods["use"], mods["br"], mods["gs"]
+    blocks = team_blocks(fut, n_blocks)
+    gb, bst = {}, {}
+    for T, c in mods["ctx"].items():
+        if T not in block_rosters:
+            continue
+        sts = []
+        for r in block_rosters[T]:
+            dressed = _regulars(r["skaters"], pos, use, r["skaters"])
+            goalies = r["goalies"] or set(c["before"].goalies)
+            sts.append(_after(base, br, use, pos, T, c["coach0"], c["before"], c["prev"], dressed, goalies, gs,
+                              limits)[0])
+        gb[T], bst[T] = blocks.get(T, {}), sts
+    return BlockModel(base, gb, bst)
 
 
 def _zero_standings(final):
@@ -122,17 +205,23 @@ def _zero_standings(final):
 
 
 def backtest(S, inp, s, pos, final, sched, tau, limits=None, n_games=10, NS=10_000, seed=0, prev=None,
-             n0_prev=0.5, n_recent=40):
+             n0_prev=0.5, n_recent=40, oracle_blocks=None):
     """Preseason projection of season S scored against the final standings.
 
     final: final standings of S (pts, div, conf, clinch), sched: S's schedule (home, away), tau: OT rate (e.g. the
     previous season's), prev: previous season's final standings (pts, gp) for the naive baseline 'prev_reg'
     (points per game regressed halfway to the mean: weight n0_prev on the league mean).
-    Returns dict(table, metrics, models) with variants static / roster / prev_reg."""
+    oracle_blocks: also 'roster_oracle', with the real availability of every player by block of the season
+    (validation of the valuation of roster changes, given who actually played; not a forecast).
+    Returns dict(table, metrics, models) with variants static / roster / prev_reg (/ roster_oracle)."""
     mods = preseason_models(S, inp, s, pos, limits, n_games, n_recent=n_recent)
     st0 = _zero_standings(final)
     n_g = sched.home.value_counts().add(sched.away.value_counts(), fill_value=0).reindex(st0.index)
     cands = {k: simulate(st0, sched, mods[k], NS, seed, tau=tau) for k in ("static", "roster")}
+    if oracle_blocks:                                            # real availability by block (validation only)
+        bm = block_model(mods, oracle_block_rosters(S, sched, oracle_blocks), sched, pos, limits, oracle_blocks)
+        cands["roster_oracle"] = simulate(st0, sched, bm, NS, seed, tau=tau)
+        mods["roster_oracle"] = bm
     if prev is not None:
         ren = {o: n for n, o in RELOCATED.items() if n in st0.index and o not in st0.index}
         pp = prev.rename(index=ren).reindex(st0.index)
