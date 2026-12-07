@@ -56,7 +56,7 @@ def prep(df):
     df["da"] = np.minimum(df.dangle, 120.0) / 45
     df["stg"] = df.strength.where(df.strength.isin(STR), "other")
     df["ptype"] = df.prev_ptype.where(df.prev_ptype.isin(PREV), "other")
-    df["ldt"] = np.log1p(np.minimum(df.dt_prev.fillna(60), 60))
+    df["ldt"] = np.log1p(np.clip(df.dt_prev.fillna(60), 0, 60))     # events out of order (old pbp): dt < 0
     sc = np.where(df.side == "H", df.score, -df.score)
     df["sc"] = np.clip(np.nan_to_num(sc), -2, 2).astype(int)
     df["rush"], df["rebound"] = df.rush.astype(int), df.rebound.astype(int)
@@ -75,6 +75,12 @@ def prep_xg(df, seasons=None):
     seasons = sorted(df.season.unique()) if seasons is None else sorted(seasons)
     for s in seasons[1:]:
         df[f"tip_{s}"] = df.tip * (df.season == s)
+    num = df[["d10", "a45", "da", "ldt"]].astype(float)
+    bad = ~np.isfinite(num).all(1)
+    if bad.any():                                              # non-finite features would break the GLM solve
+        print(f"prep_xg: {int(bad.sum())} shots with non-finite features dropped "
+              f"({df.season[bad].value_counts().sort_index().to_dict()})")
+        df = df[~bad]
     return df
 
 
