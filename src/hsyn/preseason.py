@@ -116,6 +116,7 @@ def backtest(S, inp, s, pos, final, sched, tau, limits=None, n_games=1, NS=10_00
     y = final.pts.reindex(st0.index).values
     made = final.clinch.reindex(st0.index).isin(["x", "y", "z", "p"]).values.astype(float)
     tab = pd.DataFrame(dict(final=y, made=made), index=st0.index)
+    tab["expansion"] = ~tab.index.isin(mods["static"].teams)       # no previous season: league average, not scored
     met = {}
     for k, v in cands.items():
         bad = ~np.isfinite(v.mean(0))
@@ -138,8 +139,10 @@ def summarize(tables, ref="static"):
     """Pool backtest tables over seasons: RMSE, playoff log-loss, slope and paired differences vs `ref`
     (> 0: the variant is better than ref)."""
     X = pd.concat(tables)
+    if "expansion" in X:
+        X = X[~X.expansion.astype(bool)].drop(columns="expansion")
     X = X[np.isfinite(X.drop(columns=["season"]).astype(float)).all(1)]
-    variants = [c for c in X.columns if c not in ("final", "made", "season") and not c.startswith("po_")]
+    variants = [c for c in X.columns if c not in ("final", "made", "season", "expansion") and not c.startswith("po_")]
     out = {}
     for v in variants:
         se, sr = (X[v] - X.final) ** 2, (X[ref] - X.final) ** 2
@@ -158,6 +161,8 @@ def shrink_loso(tables, var="roster", ref="static"):
     (final - ref) on (var - ref) fitted on the OTHER seasons; projection ref + b (var - ref). Adds column
     var + '_cal' (and po_ copied from var). Returns the tables and the b per season."""
     X = pd.concat(tables)
+    if "expansion" in X:
+        X = X[~X.expansion.astype(bool)]
     out, bs = [], {}
     for S, d in X.groupby("season"):
         o = X[X.season != S].dropna(subset=[var, ref, "final"])
