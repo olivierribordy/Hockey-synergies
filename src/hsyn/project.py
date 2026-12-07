@@ -67,7 +67,8 @@ def standings(date=None):
         raise RuntimeError(f"no standings for {date or 'now'} (off-season date?)")
     return pd.DataFrame([dict(team=x["teamAbbrev"]["default"], pts=x["points"], gp=x["gamesPlayed"],
                               otl=x["otLosses"], gf=x["goalFor"], ga=x["goalAgainst"],
-                              div=x["divisionAbbrev"], conf=x["conferenceAbbrev"], clinch=x.get("clinchIndicator"))
+                              div=x.get("divisionAbbrev"), conf=x.get("conferenceAbbrev"),   # 2020-21: no conferences
+                              clinch=x.get("clinchIndicator"))
                          for x in js]).set_index("team")
 
 
