@@ -4,8 +4,10 @@ At puck drop of season S:
   ratings      forecast to S from seasons < S only (project.inputs_origin(S));
   before       each team's coach deployment at the end of S-1 (last 15 games), with those ratings, anchored on the
                strengths measured on its shifts -- the 'nothing changed' state ('static');
-  after        the skaters dressed in the team's first game(s) of S imposed, goalies = those whose first team of S
-               is this one; redeployed in coach mode (deploy.redeploy) and anchored: s_obs + s(after) - s(before).
+  after        the regular roster: skaters who play for the team in its first 10 games (trimmed to 12F / 6D by
+               usage); goalies whose first team of S is this one (within its first 20 games), with start shares
+               proportional to their previous season's starts + 5; redeployed in coach mode and anchored:
+               s_obs + s(after) - s(before).
 Then Monte Carlo seasons from 0 points, scored against the final standings (backtest).
 """
 import numpy as np
@@ -19,6 +21,19 @@ from .rows import read_stints
 RELOCATED = {"UTA": "ARI"}           # new team code -> predecessor (previous season's data)
 
 
+def starts(S):
+    """Games started by each goalie in season S (starter = goalie with the most TOI in the game, per side)."""
+    st = read_stints(S)
+    out = {}
+    for col in ("HG", "AG"):
+        e = st[["game", col, "dur"]].explode(col).dropna()
+        e = e.groupby(["game", col]).dur.sum().reset_index()
+        top = e.loc[e.groupby("game").dur.idxmax()]
+        for p in top[col].astype(np.int64):
+            out[int(p)] = out.get(int(p), 0) + 1
+    return out
+
+
 def _first_games(S):
     """Per team, its games of season S in order (game IDs)."""
     sc = season_scores(S).sort_index()
@@ -29,19 +44,22 @@ def _first_games(S):
     return out
 
 
-def opening_rosters(S, n_games=1):
-    """Skaters dressed by each team in its first n_games games of S, and goalies by their first team of S.
-    Returns dict team -> dict(skaters=set, goalies=list)."""
+def opening_rosters(S, n_games=10, g_games=20):
+    """Skaters who play for each team in its first n_games games of S (the regular roster: a star missing only
+    opening night is included), and goalies whose first team of S is this one, first appearing within its first
+    g_games games. Returns dict team -> dict(skaters=set, goalies=list)."""
     st = read_stints(S)
     sc = season_scores(S)
     first = _first_games(S)
-    sk = {}
+    sk, gp = {}, {}
     for col, side in (("H", "home"), ("A", "away")):
-        e = st[["game", col]].explode(col).dropna()
+        e = st[["game", col]].explode(col).dropna().drop_duplicates()
         e["team"] = sc[side].reindex(e.game).values
         for T, d in e.groupby("team"):
             keep = set(first.get(T, [])[:n_games])
-            sk.setdefault(T, set()).update(int(i) for i in d[col][d.game.isin(keep)])
+            for i in d[col][d.game.isin(keep)].astype(np.int64):
+                sk.setdefault(T, set()).add(int(i))
+                gp.setdefault(T, {})[int(i)] = gp.setdefault(T, {}).get(int(i), 0) + 1
     g_first = {}
     for col, side in (("HG", "home"), ("AG", "away")):
         e = st[["game", col]].explode(col).dropna().sort_values("game")
@@ -51,11 +69,12 @@ def opening_rosters(S, n_games=1):
                 g_first[p] = (g, T)
     gl = {}
     for p, (g, T) in g_first.items():
-        gl.setdefault(T, []).append(int(p))
-    return {T: dict(skaters=sk.get(T, set()), goalies=gl.get(T, [])) for T in set(sk) | set(gl)}
+        if g in set(first.get(T, [])[:g_games]):
+            gl.setdefault(T, []).append(int(p))
+    return {T: dict(skaters=sk.get(T, set()), goalies=gl.get(T, []), gp=gp.get(T, {})) for T in set(sk) | set(gl)}
 
 
-def preseason_models(S, inp, s, pos, limits=None, n_games=1, n_recent=15, verbose=False):
+def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, verbose=False):
     """Models of season S at puck drop: 'static' (end of S-1, ratings of S) and 'roster' (opening-night rosters,
     coach redeployment, anchored). Returns dict(static, roster, moves = {team: dict(out, in)}, deployments)."""
     ren = {o: n for n, o in RELOCATED.items()}
@@ -66,19 +85,29 @@ def preseason_models(S, inp, s, pos, limits=None, n_games=1, n_recent=15, verbos
     use = deploy.usage(base, pos)
     br = deploy.with_replacement(base, use)
     ros = opening_rosters(S, n_games)
+    gs = starts(S - 1)
     m, moves, deps = base, {}, {}
     for T in sorted(ros):
         if T not in base.teams:
             continue
         coach0 = deploy.from_recent(base, T, pos)
         before = deploy.redeploy(base, T, pos, use=use, before=coach0, limits=limits)
-        dressed = ros[T]["skaters"]
         prev = set(use.index[use.team == T])
+        gpT = ros[T].get("gp", {})                               # regulars: most games in the first n_games
+        dressed = set()
+        for P_, n_ in (("F", 12), ("D", 6)):
+            c = sorted((i for i in ros[T]["skaters"] if pos.get(i) == P_),
+                       key=lambda i: (-gpT.get(i, 0), -use["all"].get(i, 0.0)))
+            dressed |= set(c[:n_])
         g_now, g_before = set(ros[T]["goalies"]), set(before.goalies)
         out = sorted((prev - dressed) | (g_before - g_now))
         inc = sorted((dressed - prev) | (g_now - g_before))
         after = deploy.redeploy(base, T, pos, out=out, inc=inc, dressed=dressed, use=use, before=coach0,
                                 limits=limits)
+        if g_now:                                                # goalie shares from last season's starts + 5
+            wg = {g_: gs.get(g_, 0) + 5.0 for g_ in g_now}
+            tot = sum(wg.values())
+            after.goalies = {g_: v / tot for g_, v in wg.items()}
         st = deploy.anchored(base, br, after, before, team=T)
         m = deploy.with_deployment(m, None, st, team=T)
         moves[T] = dict(out=out, **{"in": inc})
@@ -92,8 +121,8 @@ def _zero_standings(final):
     return final[["div", "conf"]].assign(pts=0, gp=0, otl=0, gf=0, ga=0)
 
 
-def backtest(S, inp, s, pos, final, sched, tau, limits=None, n_games=1, NS=10_000, seed=0, prev=None,
-             n0_prev=0.5, n_recent=15):
+def backtest(S, inp, s, pos, final, sched, tau, limits=None, n_games=10, NS=10_000, seed=0, prev=None,
+             n0_prev=0.5, n_recent=40):
     """Preseason projection of season S scored against the final standings.
 
     final: final standings of S (pts, div, conf, clinch), sched: S's schedule (home, away), tau: OT rate (e.g. the
