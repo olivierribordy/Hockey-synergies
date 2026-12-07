@@ -302,3 +302,108 @@ def add_external(table, ext, name="external"):
     po = po / 100 if po.max() > 1 else po
     t[name], t["po_" + name] = e.pts.astype(float).values, po.clip(1e-3, 1 - 1e-3).values
     return t
+
+
+# ----------------------------------------------------------------------------- forecasts with expected absences
+
+def fetch_rosters(teams, season=None):
+    """Rosters from the NHL API (/roster/{team}/current, or /roster/{team}/{season}{season+1}):
+    {team: dict(skaters=set of IDs, goalies=list of IDs)}. The active roster: signed players assigned to the team."""
+    import requests
+    from .project import API
+    out = {}
+    for T in teams:
+        tag = "current" if season is None else f"{season}{season + 1}"
+        js = requests.get(f"{API}/roster/{T}/{tag}", timeout=20).json()
+        sk = {int(p["id"]) for grp in ("forwards", "defensemen") for p in js.get(grp, [])}
+        out[T] = dict(skaters=sk, goalies=[int(p["id"]) for p in js.get("goalies", [])])
+    return out
+
+
+def resolve_missed(missed, names):
+    """{team: {player name or ID: games}} -> {team: {ID: games}} (names matched case-insensitively to `names`)."""
+    low = {}
+    for i, n in names.items():
+        low.setdefault(str(n).lower(), []).append(int(i))
+    out = {}
+    for T, d in (missed or {}).items():
+        for p, g in d.items():
+            if isinstance(p, str):
+                ids = low.get(p.lower(), [])
+                if len(ids) != 1:
+                    raise ValueError(f"{p!r}: {'unknown' if not ids else 'ambiguous'} name -- give the player ID")
+                p = ids[0]
+            out.setdefault(T, {})[int(p)] = float(g)
+    return out
+
+
+def block_forecast(base, pos, fut, st0, rosters, missed=None, limits=None, n_blocks=4, NS=10_000, seed=0, tau=None,
+                   gs=None, use=None):
+    """Projection with strengths varying by block of games: per team and block, the players of `rosters` not
+    missing (missed_block_rosters; games missed counted from the first game of `fut`), dressed 12F / 6D by usage,
+    redeployed in coach mode from the team's recent deployment in `base` and anchored on its measured strength.
+    -> dict(table (exp_pts, p10, p90, playoff), pts, model)."""
+    use = deploy.usage(base, pos) if use is None else use
+    br = deploy.with_replacement(base, use)
+    gs = {} if gs is None else gs
+    n_g = fut.home.value_counts().add(fut.away.value_counts(), fill_value=0)
+    blocks = team_blocks(fut, n_blocks)
+    gb, bst = {}, {}
+    for T, r in rosters.items():
+        if T not in base.teams:
+            continue
+        coach0 = deploy.from_recent(base, T, pos)
+        before = deploy.redeploy(base, T, pos, use=use, before=coach0, limits=limits)
+        prev = set(use.index[use.team == T])
+        br_T = missed_block_rosters({T: r}, missed, n_games=int(n_g.get(T, 82)), n_blocks=n_blocks)[T]
+        sts = []
+        for b in br_T:
+            dressed = _regulars(b["skaters"], pos, use)
+            goalies = b["goalies"] or set(before.goalies)
+            sts.append(_after(base, br, use, pos, T, coach0, before, prev, dressed, goalies, gs, limits)[0])
+        gb[T], bst[T] = blocks.get(T, {}), sts
+    bm = BlockModel(base, gb, bst)
+    pts = simulate(st0, fut, bm, NS, seed, tau=tau)
+    tab = st0[[c for c in ("pts", "gp", "div", "conf") if c in st0]].assign(
+        exp_pts=pts.mean(0), p10=np.percentile(pts, 10, axis=0), p90=np.percentile(pts, 90, axis=0),
+        playoff=playoff_probs(pts, st0))
+    return dict(table=tab.sort_values("exp_pts", ascending=False), pts=pts, model=bm)
+
+
+def forecast_season(S, inp, s, pos, names, rosters=None, missed=None, limits=None, n_blocks=4, NS=10_000, seed=0,
+                    n_recent=40, sched=None, st0=None, tau=None):
+    """Forecast of season S from puck drop: last season's teams (end of S-1, ratings forecast to S = inp, e.g.
+    project.inputs_origin(S)), the rosters of S (default: fetch_rosters, the NHL API's current rosters) and expected
+    absences `missed` = {team: {player name or ID: games missed from the start}}.
+    sched: S's schedule (default project.schedule(S)); st0: zero standings with div / conf (default: from the
+    previous season's final standings); tau: OT rate (default: the previous season's)."""
+    from .project import ot_rate, schedule, standings
+    ren = {o: n for n, o in RELOCATED.items()}
+    sched = schedule(S)[["home", "away", "date"]] if sched is None else sched
+    played = season_scores(S - 1)
+    if set(RELOCATED) & set(sched.home):
+        played = played.assign(home=played.home.replace(ren), away=played.away.replace(ren))
+    base = TeamModel(S - 1, inp, played, s, n_recent)
+    if st0 is None or tau is None:
+        prev = standings(schedule(S - 1).date.max()).rename(index=ren)
+        st0 = _zero_standings(prev) if st0 is None else st0
+        tau = ot_rate(prev) if tau is None else tau
+    rosters = fetch_rosters(sorted(set(sched.home))) if rosters is None else rosters
+    return block_forecast(base, pos, sched, st0, rosters, resolve_missed(missed, names), limits, n_blocks, NS, seed,
+                          tau, gs=starts(S - 1))
+
+
+def forecast_rest(base, pos, names, st0, fut, missed=None, limits=None, n_blocks=4, NS=10_000, seed=0, tau=None,
+                  gs=None):
+    """Rest of the current season with expected absences: base = the current TeamModel (e.g. from
+    project.inputs_final / inputs_inseason and the games played), st0 = current standings, fut = remaining games
+    (indexed by game), missed = {team: {player name or ID: games missed from now}}. Rosters = each team's available
+    players (recent lineup and press box)."""
+    use = deploy.usage(base, pos)
+    rosters = {}
+    for T in base.teams:
+        pool = set(use.index[use.team == T]) & deploy.recent_skaters(base, T, 5)
+        rosters[T] = dict(skaters=pool | set(deploy.from_recent(base, T, pos).skaters()),
+                          goalies=list(base.starts.loc[T].index) if T in base.starts.index.get_level_values(0) else [])
+    return block_forecast(base, pos, fut, st0, rosters, resolve_missed(missed, names), limits, n_blocks, NS, seed,
+                          tau, gs=gs, use=use)

@@ -477,3 +477,26 @@ def test_preseason_oracle_and_missed(data):
     star = sorted(ros["T1"]["skaters"])[0]
     br = preseason.missed_block_rosters(ros, {"T1": {star: 10}}, n_games=28, n_blocks=2)   # block mids 7, 21
     assert star not in br["T1"][0]["skaters"] and star in br["T1"][1]["skaters"]
+
+
+def test_forecast_rest_with_absence(data):
+    from hsyn import deploy, penalties, preseason
+    pos = meta.positions(YRS)
+    m = fm.fit_ll_fm(YRS, k=2, n_outer=2, mu_rel=0.8)
+    s = finishing.shots_with_goalies(YRS)
+    ff = finishing.fit_finishing(s)
+    s = finishing.attach_effects(s, ff["phi"], ff["gam"])
+    inp = project.inputs_final(2023, m, special.fit_pp(YRS, m["eff"]), ff, penalties.fit_all(YRS, pos), pos)
+    sc = meta.season_scores(2023)
+    played, fut = sc.iloc[:30], sc.iloc[30:][["home", "away"]]
+    base = project.TeamModel(2023, inp, played, s)
+    st0 = pd.DataFrame(dict(pts=0, gp=0, otl=0, div=list("AABBCCDD"), conf=list("EEEEWWWW")),
+                       index=sorted(set(sc.home)))
+    names = {int(i): f"P{i}" for i in pos}
+    a = preseason.forecast_rest(base, pos, names, st0, fut, NS=400, tau=0.2)
+    dep = deploy.from_recent(base, "T1", pos)
+    best = max(dep.lines[0], key=lambda i: inp["eff"].off.get(i, 0))
+    b = preseason.forecast_rest(base, pos, names, st0, fut, missed={"T1": {f"P{best}": 999}}, NS=400, tau=0.2)
+    assert b["table"].exp_pts["T1"] <= a["table"].exp_pts["T1"] + 1e-9
+    with pytest.raises(ValueError):
+        preseason.resolve_missed({"T1": {"Nobody": 3}}, names)
