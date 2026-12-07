@@ -173,3 +173,14 @@ def shrink_loso(tables, var="roster", ref="static"):
         d["po_" + var + "_cal"] = d["po_" + var]
         out.append(d)
     return out, pd.Series(bs)
+
+
+def add_external(table, ext, name="external"):
+    """Add a published projection (DataFrame indexed by team with columns pts, po) to a backtest table as variant
+    `name` (and po_<name>); teams it lacks get NaN and drop out of summarize. Playoff odds in [0, 1] or %."""
+    t = table.copy()
+    e = ext.reindex(t.index)
+    po = e.po.astype(float)
+    po = po / 100 if po.max() > 1 else po
+    t[name], t["po_" + name] = e.pts.astype(float).values, po.clip(1e-3, 1 - 1e-3).values
+    return t
