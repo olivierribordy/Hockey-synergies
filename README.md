@@ -118,9 +118,10 @@ The package started as a refactor of a single research notebook. That refactor w
 
 ## Forecasting with absences
 
-Team strengths can vary during the season: the schedule of each team is split into blocks (4 by default), and in
-each block the team is redeployed (coach mode) with the players available, anchored on its measured strength
-(`project.BlockModel`). Expected absences are given as games missed from the start of the forecast:
+Team strengths can vary during the season (`project.BlockModel`): each team's schedule is cut at every return from
+absence, so the lineup is exact game by game, and in each segment the team is redeployed (coach mode) with the
+players available, anchored on its measured strength. One redeployment per segment: a team with no absence has
+one. Expected absences are given as games missed from the start of the forecast:
 
 ```python
 missed = {"ANA": {"Ryan Getzlaf": 25, "Ryan Kesler": 40},      # names (as in F["names"]) or player IDs
@@ -132,7 +133,6 @@ fc = preseason.forecast_rest(base, pos, names, st0, fut, missed=missed, limits=L
 fc["table"]                                                      # exp_pts, p10, p90, playoff
 ```
 
-A player is absent from a block when he misses more than half of it. Use the expected number of games (e.g. the
-midpoint of a reported range). Validation (`backtest(..., oracle_blocks=4)`, real availability): with at least six
+Use the expected number of games (e.g. the midpoint of a reported range). Validation (`backtest(..., oracle_blocks=4)`, real availability): with at least six
 seasons of rating history (2021–2025), the predicted effect of offseason changes is close to calibrated; with
 one to three seasons (2016–2018) it is not.

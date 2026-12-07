@@ -337,17 +337,30 @@ def resolve_missed(missed, names):
     return out
 
 
-def block_forecast(base, pos, fut, st0, rosters, missed=None, limits=None, n_blocks=4, NS=10_000, seed=0, tau=None,
-                   gs=None, use=None):
-    """Projection with strengths varying by block of games: per team and block, the players of `rosters` not
-    missing (missed_block_rosters; games missed counted from the first game of `fut`), dressed 12F / 6D by usage,
-    redeployed in coach mode from the team's recent deployment in `base` and anchored on its measured strength.
+def absence_segments(fut, T, missed_T):
+    """Exact segments of team T's games in `fut` (by date if given, else by game ID): cut at each return from
+    absence. Player i (missed_T[i] = games missed from the first game of fut) is absent from the team's games
+    0 .. missed_T[i]-1. -> ({game: segment}, [set of absent players per segment])."""
+    f = fut.sort_values("date") if "date" in fut else fut.sort_index()
+    gs = list(f.index[(f.home == T) | (f.away == T)])
+    cuts = sorted({int(round(v)) for v in missed_T.values() if 0 < round(v) < len(gs)})
+    bounds = [0] + cuts
+    seg = {g: max(j for j, c in enumerate(bounds) if k >= c) for k, g in enumerate(gs)}
+    absent = [{i for i, v in missed_T.items() if round(v) > c} for c in bounds]
+    return seg, absent
+
+
+def block_forecast(base, pos, fut, st0, rosters, missed=None, limits=None, NS=10_000, seed=0, tau=None, gs=None,
+                   use=None):
+    """Projection with strengths that change at each return from absence, exactly per game: for each team, its
+    games of `fut` are cut where an absent player returns (absence_segments); in each segment the players of
+    `rosters` not absent are dressed 12F / 6D by usage, redeployed in coach mode from the team's recent deployment
+    in `base` and anchored on its measured strength. One redeployment per segment: a team with no absence has one.
     -> dict(table (exp_pts, p10, p90, playoff), pts, model)."""
     use = deploy.usage(base, pos) if use is None else use
     br = deploy.with_replacement(base, use)
     gs = {} if gs is None else gs
-    n_g = fut.home.value_counts().add(fut.away.value_counts(), fill_value=0)
-    blocks = team_blocks(fut, n_blocks)
+    missed = missed or {}
     gb, bst = {}, {}
     for T, r in rosters.items():
         if T not in base.teams:
@@ -355,13 +368,13 @@ def block_forecast(base, pos, fut, st0, rosters, missed=None, limits=None, n_blo
         coach0 = deploy.from_recent(base, T, pos)
         before = deploy.redeploy(base, T, pos, use=use, before=coach0, limits=limits)
         prev = set(use.index[use.team == T])
-        br_T = missed_block_rosters({T: r}, missed, n_games=int(n_g.get(T, 82)), n_blocks=n_blocks)[T]
+        seg, absent = absence_segments(fut, T, missed.get(T, {}))
         sts = []
-        for b in br_T:
-            dressed = _regulars(b["skaters"], pos, use)
-            goalies = b["goalies"] or set(before.goalies)
+        for ab in absent:
+            dressed = _regulars(set(r["skaters"]) - ab, pos, use)
+            goalies = (set(r["goalies"]) - ab) or set(before.goalies)
             sts.append(_after(base, br, use, pos, T, coach0, before, prev, dressed, goalies, gs, limits)[0])
-        gb[T], bst[T] = blocks.get(T, {}), sts
+        gb[T], bst[T] = seg, sts
     bm = BlockModel(base, gb, bst)
     pts = simulate(st0, fut, bm, NS, seed, tau=tau)
     tab = st0[[c for c in ("pts", "gp", "div", "conf") if c in st0]].assign(
@@ -370,7 +383,7 @@ def block_forecast(base, pos, fut, st0, rosters, missed=None, limits=None, n_blo
     return dict(table=tab.sort_values("exp_pts", ascending=False), pts=pts, model=bm)
 
 
-def forecast_season(S, inp, s, pos, names, rosters=None, missed=None, limits=None, n_blocks=4, NS=10_000, seed=0,
+def forecast_season(S, inp, s, pos, names, rosters=None, missed=None, limits=None, NS=10_000, seed=0,
                     n_recent=40, sched=None, st0=None, tau=None):
     """Forecast of season S from puck drop: last season's teams (end of S-1, ratings forecast to S = inp, e.g.
     project.inputs_origin(S)), the rosters of S (default: fetch_rosters, the NHL API's current rosters) and expected
@@ -389,11 +402,11 @@ def forecast_season(S, inp, s, pos, names, rosters=None, missed=None, limits=Non
         st0 = _zero_standings(prev) if st0 is None else st0
         tau = ot_rate(prev) if tau is None else tau
     rosters = fetch_rosters(sorted(set(sched.home))) if rosters is None else rosters
-    return block_forecast(base, pos, sched, st0, rosters, resolve_missed(missed, names), limits, n_blocks, NS, seed,
+    return block_forecast(base, pos, sched, st0, rosters, resolve_missed(missed, names), limits, NS, seed,
                           tau, gs=starts(S - 1))
 
 
-def forecast_rest(base, pos, names, st0, fut, missed=None, limits=None, n_blocks=4, NS=10_000, seed=0, tau=None,
+def forecast_rest(base, pos, names, st0, fut, missed=None, limits=None, NS=10_000, seed=0, tau=None,
                   gs=None):
     """Rest of the current season with expected absences: base = the current TeamModel (e.g. from
     project.inputs_final / inputs_inseason and the games played), st0 = current standings, fut = remaining games
@@ -405,5 +418,5 @@ def forecast_rest(base, pos, names, st0, fut, missed=None, limits=None, n_blocks
         pool = set(use.index[use.team == T]) & deploy.recent_skaters(base, T, 5)
         rosters[T] = dict(skaters=pool | set(deploy.from_recent(base, T, pos).skaters()),
                           goalies=list(base.starts.loc[T].index) if T in base.starts.index.get_level_values(0) else [])
-    return block_forecast(base, pos, fut, st0, rosters, resolve_missed(missed, names), limits, n_blocks, NS, seed,
+    return block_forecast(base, pos, fut, st0, rosters, resolve_missed(missed, names), limits, NS, seed,
                           tau, gs=gs, use=use)

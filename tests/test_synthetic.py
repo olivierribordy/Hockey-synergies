@@ -500,3 +500,14 @@ def test_forecast_rest_with_absence(data):
     assert b["table"].exp_pts["T1"] <= a["table"].exp_pts["T1"] + 1e-9
     with pytest.raises(ValueError):
         preseason.resolve_missed({"T1": {"Nobody": 3}}, names)
+
+
+def test_absence_segments_exact():
+    from hsyn import preseason
+    fut = pd.DataFrame(dict(home=["A", "B", "A", "C", "A", "A"], away=["B", "A", "C", "A", "B", "C"]),
+                       index=[1, 2, 3, 4, 5, 6])
+    seg, absent = preseason.absence_segments(fut, "A", {10: 2, 11: 4, 12: 4})
+    assert [seg[g] for g in [1, 2, 3, 4, 5, 6]] == [0, 0, 1, 1, 2, 2]
+    assert absent == [{10, 11, 12}, {11, 12}, set()]
+    seg, absent = preseason.absence_segments(fut, "A", {})
+    assert set(seg.values()) == {0} and absent == [set()]
