@@ -89,7 +89,8 @@ def last_lineup(base, team):
     """Skaters `team` dressed in its last recent game (5v5 stints)."""
     r = base.r
     at, dt = base._att_def(r)
-    gl = max(base.recent.get(team, ()), default=None)
+    with_data = set(r.game.values[(at == team) | (dt == team)])      # a game rejected by the checks has no rows
+    gl = max((g for g in base.recent.get(team, ()) if g in with_data), default=None)
     out = set()
     for col, side in (("off", at), ("dfn", dt)):
         for u in r[col].values[(side == team) & (r.game.values == gl)]:
@@ -191,8 +192,10 @@ def strengths(base, dep):
     o = lambda ids: eff.off.reindex(list(ids)).fillna(0).sum()
     d = lambda ids: eff.dfn.reindex(list(ids)).fillna(0).sum()
     units, w = dep.units5()
+    if not len(units):                                           # no lines / pairs: placeholder unit
+        units, w = [()], np.array([0.0])
     f = synergy(pd.DataFrame(dict(off=[np.array(u, dtype=np.int64) for u in units])), U, np.ones(k)) \
-        if U is not None else np.zeros(len(units))
+        if U is not None and sum(map(len, units)) else np.zeros(len(units))
     a = np.array([o(u) for u in units]) + f
     b = np.array([d(u) for u in units])
     out = {}
