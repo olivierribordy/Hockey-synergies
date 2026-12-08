@@ -13,7 +13,7 @@ Point the package at an existing folder with ``hsyn.config.set_data_dir(path)``.
 import os
 import pathlib
 
-FIRST_SEASON = 2015          # first season of the data used by default (set_first_season to change it)
+FIRST_SEASON = 2010          # first season of the data used by default (set_first_season to change it)
 KEY_BASE, KEY_MULT = 2000, 100   # player-season keys: player * KEY_MULT + (season - KEY_BASE); fixed, data-independent
 KEY_SCHEMA = "k100"          # part of every cache key (cache.memo): caches built with another encoding are never reused
 
