@@ -64,6 +64,7 @@ def key_season(key):
 
 # usage term in the prior level of player effects (rapm.usage_covariate); validated in-season (evaluate.cv_usage)
 USAGE_PRIOR = True
+RINK_ADJUST = False         # xG: arena correction of shot distance (xg.rink_adjust); refit xG to apply
 
 
 def prior_tag():

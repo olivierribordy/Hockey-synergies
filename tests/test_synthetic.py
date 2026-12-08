@@ -511,3 +511,25 @@ def test_absence_segments_exact():
     assert absent == [{10, 11, 12}, {11, 12}, set()]
     seg, absent = preseason.absence_segments(fut, "A", {})
     assert set(seg.values()) == {0} and absent == [set()]
+
+
+def test_rink_adjust(monkeypatch):
+    """A scorer who records shots 5 ft closer at one arena: quantile matching removes the bias."""
+    import numpy as np, pandas as pd
+    from hsyn import xg, meta
+    rng = np.random.default_rng(0)
+    teams = ["A", "B", "C", "D"]
+    games = [(1_000_000 * 2021 + i, h, a) for i, (h, a) in enumerate(
+        [(h, a) for h in teams for a in teams if h != a] * 20)]
+    sched = pd.DataFrame(games, columns=["game", "home", "away"]).set_index("game")
+    monkeypatch.setattr(meta, "season_scores", lambda y: sched)
+    n = 60
+    g = np.repeat(sched.index.values, n)
+    d = rng.gamma(4, 9, len(g))
+    d = np.where(sched.home.reindex(g).values == "A", d - 5, d).clip(1)
+    df = pd.DataFrame(dict(game=g, season=2021, dist=d))
+    out = xg.rink_adjust(df)
+    h = sched.home.reindex(out.game).values
+    eff = lambda col: out[col][h == "A"].mean() - out[col][h != "A"].mean()
+    assert eff("dist_raw") < -4
+    assert abs(eff("dist")) < 0.6

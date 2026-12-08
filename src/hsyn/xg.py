@@ -63,13 +63,36 @@ def prep(df):
     return df
 
 
-def prep_xg(df, seasons=None):
+def rink_adjust(df, n_q=201):
+    """Arena correction of shot distance (quantile matching, Schuckers & Curro): in season S, a shot at team T's
+    arena at distance d gets F_road^{-1}(F_arena(d)), where F_arena is the distance CDF of all shots in games at
+    T's arena and F_road that of all shots in T's road games (both teams in each case). Adds dist_raw."""
+    from .meta import season_scores
+    df = df.copy()
+    df["dist_raw"] = df.dist
+    home = pd.concat([season_scores(int(y)).home for y in sorted(df.season.unique())])
+    df["arena"], q = df.game.map(home), np.linspace(0, 1, n_q)
+    away = df.game.map(pd.concat([season_scores(int(y)).away for y in sorted(df.season.unique())]))
+    ok = df.dist.notna()
+    for (S, T), d in df[ok].groupby(["season", "arena"]):
+        road = df.dist[ok & (df.season == S) & (away == T)]
+        if len(road) < 500 or len(d) < 500:
+            continue
+        qa, qr = np.quantile(d.dist, q), np.quantile(road, q)
+        qa = np.maximum.accumulate(qa + np.arange(n_q) * 1e-9)            # strictly increasing for interp
+        df.loc[d.index, "dist"] = np.interp(d.dist, qa, qr)
+    return df.drop(columns="arena")
+
+
+def prep_xg(df, seasons=None, rink=None):
     """Final preparation: excludes shots after a 'stoppage' (penalty shots / awarded goals), shots in removed
     stints and impossible 5v6 non-EN shots; adds season, d10, a45, tip and tip_{s} for every season after the
     first of `seasons` (default: the seasons present in df)."""
+    df = df.assign(season=df.game // 1_000_000)
+    if config.RINK_ADJUST if rink is None else rink:
+        df = rink_adjust(df)
     df = prep(df[df.prev_ptype.ne("stoppage")])
     df = df[df.score.notna() & df.stg.ne("5v6")]
-    df["season"] = df.game // 1_000_000
     df["d10"], df["a45"] = df.dc / 10, df.angle / 45
     df["tip"] = df.shot.isin(["tip-in", "deflected"]).astype(int)
     seasons = sorted(df.season.unique()) if seasons is None else sorted(seasons)
@@ -118,13 +141,13 @@ def seq_adjust(df):
     return df.assign(xg=df.p * prev)
 
 
-def fit_xg(years, write=True):
+def fit_xg(years, write=True, rink=None):
     """Fit the final xG model on all shots of `years`, add p (raw) and xg (flurry-adjusted).
 
     With write=True, saves shots_x.parquet and stints_x_{y}.parquet (stints + pH, pA, xgH, xgA) for every
     year, overwriting previous versions. Returns (fitted GLM, shots frame).
     """
-    allx = prep_xg(load_shots(years), years)
+    allx = prep_xg(load_shots(years), years, rink=rink)
     m = smf.glm(formula(years), allx, family=sm.families.Binomial()).fit()
     print("converged:", m.converged, " iters:", m.fit_history["iteration"])
     allx = seq_adjust(allx.assign(p=m.predict(allx)))
