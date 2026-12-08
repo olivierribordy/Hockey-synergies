@@ -533,3 +533,14 @@ def test_rink_adjust(monkeypatch):
     eff = lambda col: out[col][h == "A"].mean() - out[col][h != "A"].mean()
     assert eff("dist_raw") < -4
     assert abs(eff("dist")) < 0.6
+
+
+def test_goalie_shares():
+    import pandas as pd
+    from hsyn import preseason
+    gam = pd.Series({1: 0.05, 2: -0.02, 3: 0.0})
+    gs = {1: 10, 2: 60}
+    a = preseason._goalie_shares({1, 2}, gs, gam, "starts")
+    assert abs(a[2] - 65 / 80) < 1e-12
+    b = preseason._goalie_shares({1, 2, 3}, gs, gam, "rank")
+    assert b[1] == max(b.values()) and abs(sum(b.values()) - 1) < 1e-12 and b[2] == min(b.values())

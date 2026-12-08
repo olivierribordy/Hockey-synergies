@@ -6,7 +6,8 @@ At puck drop of season S:
                strengths measured on its shifts -- the 'nothing changed' state ('static');
   after        the regular roster: skaters who play for the team in its first 10 games (trimmed to 12F / 6D by
                usage); goalies whose first team of S is this one (within its first 20 games), with start shares
-               proportional to their previous season's starts + 5; redeployed in coach mode and anchored:
+               from _goalie_shares (GOALIE_SHARES: last season's starts + 5, or rank by rating); redeployed in coach
+               mode and anchored:
                s_obs + s(after) - s(before).
 Then Monte Carlo seasons from 0 points, scored against the final standings (backtest).
 """
@@ -105,18 +106,34 @@ def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, verbo
     return dict(static=base, roster=m, moves=moves, deployments=deps, ctx=ctx, use=use, br=br, gs=gs)
 
 
+GOALIE_SHARES = "starts"           # "starts": last season's starts + 5 (any team); "rank": RANK_SPLIT by model rating
+RANK_SPLIT = (0.62, 0.30, 0.08)    # starter / backup / third goalie
+
+
+def _goalie_shares(goalies, gs, gam, mode=None):
+    """Start shares of a team's goalies. 'starts': proportional to last season's starts (any team) + 5.
+    'rank': the coach starts his best-rated goalie (ratings from seasons < S), shares RANK_SPLIT by rank."""
+    mode = mode or GOALIE_SHARES
+    g = list(goalies)
+    if mode == "rank":
+        g = sorted(g, key=lambda x: -float(gam.get(x, 0.0)))
+        w = dict(zip(g, RANK_SPLIT[:len(g)] + (0.0,) * max(0, len(g) - len(RANK_SPLIT))))
+    else:
+        w = {x: gs.get(x, 0) + 5.0 for x in g}
+    tot = sum(w.values())
+    return {x: v / tot for x, v in w.items() if v > 0}
+
+
 def _after(base, br, use, pos, T, coach0, before, prev, dressed, goalies, gs, limits):
-    """Anchored strengths of team T with skaters `dressed` and goalies `goalies` (start shares from last season's
-    starts + 5), redeployed in coach mode from its end-of-season deployment. -> (strengths, deployment, out, in)."""
+    """Anchored strengths of team T with skaters `dressed` and goalies `goalies` (start shares: _goalie_shares),
+    redeployed in coach mode from its end-of-season deployment. -> (strengths, deployment, out, in)."""
     g_now, g_before = set(goalies), set(before.goalies)
     out = sorted((prev - set(dressed)) | (g_before - g_now))
     inc = sorted((set(dressed) - prev) | (g_now - g_before))
     after = deploy.redeploy(base, T, pos, out=out, inc=inc, dressed=set(dressed), use=use, before=coach0,
                             limits=limits)
     if g_now:
-        wg = {g_: gs.get(g_, 0) + 5.0 for g_ in g_now}
-        tot = sum(wg.values())
-        after.goalies = {g_: v / tot for g_, v in wg.items()}
+        after.goalies = _goalie_shares(g_now, gs, base.inp["gam"])
     return deploy.anchored(base, br, after, before, team=T), after, out, inc
 
 
