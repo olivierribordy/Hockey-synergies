@@ -544,3 +544,18 @@ def test_goalie_shares():
     assert abs(a[2] - 65 / 80) < 1e-12
     b = preseason._goalie_shares({1, 2, 3}, gs, gam, "rank")
     assert b[1] == max(b.values()) and abs(sum(b.values()) - 1) < 1e-12 and b[2] == min(b.values())
+
+
+def test_separate_penalties(data):
+    """(l0, l0) pairs reproduce the scalar fit; a larger defensive l0 shrinks only the defensive effects."""
+    rng = np.random.default_rng(1)
+    players = np.unique(rows.load_ev2(YRS).off.explode().astype(int))
+    info = pd.DataFrame(dict(birth=pd.Timestamp("1995-01-01") + pd.to_timedelta(rng.integers(0, 4000, len(players)), "D"),
+                             debut=2021), index=players)
+    a = rapm.fit_ll(YRS, info=info)
+    b = rapm.fit_ll(YRS, info=info, l0=(rapm.L0, rapm.L0), l1=(rapm.L1, rapm.L1))
+    assert np.allclose(a.off, b.off, atol=1e-6) and np.allclose(a.dfn, b.dfn, atol=1e-6)
+    c = rapm.fit_ll(YRS, info=info, l0=(rapm.L0, 10 * rapm.L0))
+    assert c.dfn.std() < 0.8 * a.dfn.std() and abs(c.off.std() / a.off.std() - 1) < 0.1
+    f = rapm.forecast_effects_prior(c, 2024, info, c.attrs["prior"], (rapm.L0, 10 * rapm.L0), rapm.L1)
+    assert np.isfinite(f.values).all()

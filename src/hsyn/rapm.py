@@ -9,7 +9,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
 from . import config
-from .rows import context, design_ps, diff_matrix, load_ev, load_ev2, penalty, player_block, ps_codes
+from .rows import context, design_ps, diff_matrix, load_ev, load_ev2, pair, penalty, player_block, ps_codes
 
 # Hyperparameters of the pooled 5v5 model (section 11, chosen by CV)
 L0, L1 = 1e4, 3e5
@@ -170,21 +170,25 @@ def scaled_transitions(keys, D, A=None, l1=L1, l1_cur=None):
 def penalty_prior(Q, nC, D, A, r, lam0, lam1):
     """Penalty for [beta_off, beta_dfn, context, (theta, m)_off, (theta, m)_dfn]:
     per block lam0 ||beta - R m||^2 + lam1 ||D beta - A theta||^2, context unpenalized.
-    r: rookie indicator (R = r), or a matrix of level covariates (level_design: rookie, usage)."""
+    r: rookie indicator (R = r), or a matrix of level covariates (level_design: rookie, usage).
+    lam0 / lam1: scalars, or (offense, defense) pairs."""
     R = r[:, None] if r.ndim == 1 else r
-    p = R.shape[1]
-    Bbb = (lam0 * sp.identity(Q) + lam1 * (D.T @ D)).tocsr()
-    Bbx = sp.hstack([-lam1 * sp.csr_matrix(D.T @ A), -lam0 * sp.csr_matrix(R)]).tocsr()
-    k = A.shape[1]
-    eps = 1e-4 * lam0                                    # keeps theta / m identified (one season: no changes to fit)
-    Bxx = (sp.block_diag([lam1 * sp.csr_matrix(A.T @ A), sp.csr_matrix(lam0 * (R.T @ R))])
-           + eps * sp.identity(k + p)).tocsr()
+    p, k = R.shape[1], A.shape[1]
+    blocks = []
+    for l0, l1 in zip(pair(lam0), pair(lam1)):
+        Bbb = (l0 * sp.identity(Q) + l1 * (D.T @ D)).tocsr()
+        Bbx = sp.hstack([-l1 * sp.csr_matrix(D.T @ A), -l0 * sp.csr_matrix(R)]).tocsr()
+        eps = 1e-4 * l0                                  # keeps theta / m identified (one season: no changes to fit)
+        Bxx = (sp.block_diag([l1 * sp.csr_matrix(A.T @ A), sp.csr_matrix(l0 * (R.T @ R))])
+               + eps * sp.identity(k + p)).tocsr()
+        blocks.append((Bbb, Bbx, Bxx))
+    (Bo, Xo, Co), (Bd, Xd, Cd) = blocks
     Zc = sp.csr_matrix((nC, nC))
-    return sp.bmat([[Bbb, None, None, Bbx, None],
-                    [None, Bbb, None, None, Bbx],
+    return sp.bmat([[Bo, None, None, Xo, None],
+                    [None, Bd, None, None, Xd],
                     [None, None, Zc, None, None],
-                    [Bbx.T, None, None, Bxx, None],
-                    [None, Bbx.T, None, None, Bxx]]).tocsr()
+                    [Xo.T, None, None, Co, None],
+                    [None, Xd.T, None, None, Cd]]).tocsr()
 
 
 def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None, usage=None):
@@ -238,13 +242,13 @@ def forecast_effects_prior(eff, season, info, prior, l0=L0, l1=L1, center=AGE_CE
     eff = eff.assign(player=config.key_player(eff.key), season=config.key_season(eff.key))
     last = eff[eff.season < season].sort_values("season").groupby("player").last()
     g = (season - last.season).astype(float)
-    rho = (l1 / g) / (l0 + l1 / g)
+    rhos = {c: (l1_ / g) / (l0_ + l1_ / g) for c, l0_, l1_ in zip(("off", "dfn"), pair(l0), pair(l1))}
     b = info.birth.reindex(last.index)
     age_mid = ((pd.Timestamp(f"{season + 1}-01-01") - b).dt.days / 365.25 - g / 2).fillna(center).values
     out = {}
     for c in ("off", "dfn"):
         th = prior[f"theta_{c}"]
-        out[c] = rho * (last[c] + g * (th[0] + th[1] * (age_mid - center)))
+        out[c] = rhos[c] * (last[c] + g * (th[0] + th[1] * (age_mid - center)))
     fx = pd.DataFrame(out)
     rook = info.index[(info.debut == season).values].difference(fx.index)
     return pd.concat([fx, pd.DataFrame(dict(off=prior["m_off"], dfn=prior["m_dfn"]), index=rook)])
@@ -256,8 +260,10 @@ def forecast_effects(eff, season, l0=None, l1=None):
     eff = eff.assign(player=config.key_player(eff.key), season=config.key_season(eff.key))
     last = eff[eff.season < season].sort_values("season").groupby("player").last()
     g = season - last.season
-    rho = 1.0 if l1 is None else (l1 / g) / (l0 + l1 / g)
-    return pd.DataFrame(dict(off=last.off * rho, dfn=last.dfn * rho))
+    if l1 is None:
+        return pd.DataFrame(dict(off=last.off, dfn=last.dfn))
+    (l0o, l0d), (l1o, l1d) = pair(l0), pair(l1)
+    return pd.DataFrame(dict(off=last.off * (l1o / g) / (l0o + l1o / g), dfn=last.dfn * (l1d / g) / (l0d + l1d / g)))
 
 
 def forecast_vals(keys, vals, season, l0, l1):

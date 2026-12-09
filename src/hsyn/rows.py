@@ -212,10 +212,16 @@ def diff_matrix(keys):
                          shape=(m, len(keys)))
 
 
+def pair(x):
+    """(offense, defense) values of a penalty given as a scalar (same for both) or a pair."""
+    return (x, x) if np.ndim(x) == 0 else (x[0], x[1])
+
+
 def penalty(Q, nC, D, lam0, lam1):
-    """Block-diagonal penalty: (lam0 I + lam1 D'D) for offense and for defense, 0 for the context."""
-    B = lam0 * sp.identity(Q) + lam1 * (D.T @ D)
-    return sp.block_diag([B, B, sp.csr_matrix((nC, nC))]).tocsr()
+    """Block-diagonal penalty: (lam0 I + lam1 D'D) for offense and for defense, 0 for the context.
+    lam0 / lam1: scalars, or (offense, defense) pairs."""
+    B = [l0 * sp.identity(Q) + l1 * (D.T @ D) for l0, l1 in zip(pair(lam0), pair(lam1))]
+    return sp.block_diag([B[0], B[1], sp.csr_matrix((nC, nC))]).tocsr()
 
 
 def incidence(r):
