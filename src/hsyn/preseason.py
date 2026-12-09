@@ -137,6 +137,26 @@ def _after(base, br, use, pos, T, coach0, before, prev, dressed, goalies, gs, li
     return deploy.anchored(base, br, after, before, team=T), after, out, inc
 
 
+COMPONENTS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
+
+
+def components(mods, teams=None):
+    """Predicted change of expected GD per game (vs the league-average team, neutral ice) from 'static' to
+    'roster', one strength component at a time (the others at their static value), and the total.
+    -> DataFrame team x (d_O5, ..., d_PT, d_tot)."""
+    from .deploy import _gd
+    base, ros = mods["static"], mods["roster"]
+    rows = {}
+    for T in (teams or sorted(mods["moves"])):
+        st0 = {k: getattr(base, k)[T] for k in COMPONENTS if getattr(base, k, None) is not None}
+        st1 = {k: getattr(ros, k)[T] for k in COMPONENTS if getattr(ros, k, None) is not None}
+        g0 = _gd(base, st0, T)
+        r = {f"d_{k}": _gd(base, {**st0, k: st1[k]}, T) - g0 for k in st1}
+        r["d_tot"] = _gd(base, st1, T) - g0
+        rows[T] = r
+    return pd.DataFrame(rows).T
+
+
 def _regulars(cands, pos, use, games=None, nF=12, nD=6):
     """12 F / 6 D among `cands`: most games (if given), then most usage."""
     games = games or {}
