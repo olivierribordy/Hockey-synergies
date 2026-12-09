@@ -279,7 +279,9 @@ def backtest(S, inp, s, pos, final, sched, tau, limits=None, n_games=10, NS=10_0
             print(f"{S} {k}: non-finite projection for {list(st0.index[bad])}")
             v = np.where(np.isfinite(v), v, np.nan)
         p = playoff_probs(np.nan_to_num(v, nan=0.0), st0).clip(1e-3, 1 - 1e-3)
-        mu = np.nanmean(v, 0)
+        has = np.isfinite(v).any(0)                               # expansion team in prev_reg: all NaN
+        mu = np.full(v.shape[1], np.nan)
+        mu[has] = np.nanmean(v[:, has], 0)
         tab[k], tab["po_" + k] = mu, p
         ok = np.isfinite(mu) & np.isfinite(y)
         se = (mu - y) ** 2
