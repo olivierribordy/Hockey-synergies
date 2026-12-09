@@ -24,6 +24,15 @@ def positions(years):
     return pos
 
 
+def games_played(S):
+    """Games dressed by every player in season S (all teams): Series by player ID."""
+    from collections import Counter
+    c = Counter()
+    for _, j in iter_pbp(S):
+        c.update(p["playerId"] for p in j["rosterSpots"])
+    return pd.Series(c, dtype=float)
+
+
 def game_teams(years):
     """game ID -> (home abbrev, away abbrev)."""
     out = {}

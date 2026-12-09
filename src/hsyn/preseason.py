@@ -157,6 +157,34 @@ def components(mods, teams=None):
     return pd.DataFrame(rows).T
 
 
+def recent_games(S, k=3):
+    """Games dressed over seasons S-k .. S-1 (volume behind the forecast for S): Series by player ID."""
+    from .meta import games_played
+    out = pd.Series(dtype=float)
+    for y in range(S - k, S):
+        out = out.add(games_played(y), fill_value=0)
+    return out
+
+
+def volume_shrink(eff, n, n0, pos, low=40):
+    """Shrink forecast ratings by volume: f' = c + n / (n + n0) (f - c), n = games behind the forecast
+    (recent_games), c = mean forecast of low-volume players (n < low) of the same position (F / D) and side.
+    n0 = 0: unchanged. Players without games get n = 0 (rookies keep the prior mean's spread shrunk to c)."""
+    if n0 <= 0:
+        return eff
+    out = eff.copy()
+    nn = n.reindex(eff.index).fillna(0.0)
+    kap = nn / (nn + n0)
+    P = pd.Series([pos.get(int(i), "F") for i in eff.index], index=eff.index)
+    for side in ("off", "dfn"):
+        for p_ in ("F", "D"):
+            m = (P == p_)
+            lowm = m & (nn < low)
+            c = eff.loc[lowm, side].mean() if lowm.any() else 0.0
+            out.loc[m, side] = c + kap[m] * (eff.loc[m, side] - c)
+    return out
+
+
 def _regulars(cands, pos, use, games=None, nF=12, nD=6):
     """12 F / 6 D among `cands`: most games (if given), then most usage."""
     games = games or {}

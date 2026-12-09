@@ -572,3 +572,16 @@ def test_l0_config(data):
         config.L0_5V5 = None
     assert np.allclose(a.off, b.off) and np.allclose(a.dfn, b.dfn)
     assert config.prior_tag() == "_u"
+
+
+def test_volume_shrink():
+    import pandas as pd
+    from hsyn import preseason
+    eff = pd.DataFrame(dict(off=[0.1, -0.1, 0.05, 0.0], dfn=[0.0, 0.1, -0.1, 0.02]), index=[1, 2, 3, 4])
+    n = pd.Series({1: 200.0, 2: 5.0, 3: 10.0})
+    pos = {1: "F", 2: "F", 3: "F", 4: "D"}
+    assert preseason.volume_shrink(eff, n, 0, pos).equals(eff)
+    s = preseason.volume_shrink(eff, n, 50, pos)
+    c = eff.loc[[2, 3], "off"].mean()
+    assert abs(s.loc[2, "off"] - (c + 5 / 55 * (-0.1 - c))) < 1e-12
+    assert abs(s.loc[1, "off"] - eff.loc[1, "off"]) < abs(s.loc[2, "off"] - eff.loc[2, "off"])
