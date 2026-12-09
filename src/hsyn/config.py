@@ -67,6 +67,13 @@ USAGE_PRIOR = True
 RINK_ADJUST = False         # xG: arena correction of shot distance (xg.rink_adjust); refit xG to apply
 
 
+L0_5V5 = None              # level penalty of the 5v5 ratings: None = rapm.L0 (1e4), a scalar, or (offense, defense)
+
+
 def prior_tag():
     """Suffix of cache keys of fits that depend on the prior options (so caches of other settings are not reused)."""
-    return "_u" if USAGE_PRIOR else ""
+    tag = "_u" if USAGE_PRIOR else ""
+    if L0_5V5 is not None:
+        o, d = (L0_5V5, L0_5V5) if not isinstance(L0_5V5, (tuple, list)) else L0_5V5
+        tag += f"_l0{o:g}-{d:g}"
+    return tag

@@ -63,7 +63,7 @@ def top_directions(M, players, k=6, names=None, teams=None, n_show=8):
     return pd.DataFrame(rows)
 
 
-def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=L0, l1=L1, upto=None, info=None,
+def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=None, l1=L1, upto=None, info=None,
               l1_cur=None, usage=None):
     """Log-link RAPM + offensive low-rank synergy (Lambda = I) with spectral initialization.
 
@@ -78,6 +78,8 @@ def fit_ll_fm(years, mu_u=None, k=4, n_outer=30, verbose=False, mu_rel=None, l0=
     """
     if usage is None:
         from .config import USAGE_PRIOR as usage
+    from .rapm import l0_5v5
+    l0 = l0_5v5(l0)
     r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
     Q, nC = len(keys), len(cc)

@@ -15,6 +15,13 @@ from .rows import context, design_ps, diff_matrix, load_ev, load_ev2, pair, pena
 L0, L1 = 1e4, 3e5
 
 
+def l0_5v5(l0=None):
+    """Level penalty in use: l0 if given, else config.L0_5V5, else L0 (scalar or (offense, defense) pair)."""
+    if l0 is not None:
+        return l0
+    return L0 if config.L0_5V5 is None else config.L0_5V5
+
+
 def solve_pcg(A, b, x0=None):
     """Solve the SPD system A x = b by conjugate gradient with a Jacobi preconditioner."""
     M = sp.diags(1 / A.diagonal())
@@ -191,7 +198,7 @@ def penalty_prior(Q, nC, D, A, r, lam0, lam1):
                     [None, Xd.T, None, None, Cd]]).tocsr()
 
 
-def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None, usage=None):
+def fit_ll(years, n_iter=15, l0=None, l1=L1, upto=None, info=None, l1_cur=None, usage=None):
     """Log-link RAPM (penalized quasi-Poisson IRLS, penalty (mu0/3600) * P_add, carryover context).
 
     Effects are on the log scale: rate = mu0 exp(sum o_i - sum d_j + context). Returns DataFrame(key, off, dfn).
@@ -204,6 +211,7 @@ def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None, us
     """
     if usage is None:
         from .config import USAGE_PRIOR as usage
+    l0 = l0_5v5(l0)
     r = load_ev2(years, "xg", upto=upto)
     X, keys, cc = design_ps(r)
     Q, nC = len(keys), len(cc)
@@ -236,9 +244,10 @@ def fit_ll(years, n_iter=15, l0=L0, l1=L1, upto=None, info=None, l1_cur=None, us
     return out
 
 
-def forecast_effects_prior(eff, season, info, prior, l0=L0, l1=L1, center=AGE_CENTER):
+def forecast_effects_prior(eff, season, info, prior, l0=None, l1=L1, center=AGE_CENTER):
     """Forecast with drift: rho_g (beta_last + g a(age_mid)), a = theta_0 + theta_1 (age - center);
     players debuting in `season` (no earlier effect) get the rookie mean m. Indexed by player."""
+    l0 = l0_5v5(l0)
     eff = eff.assign(player=config.key_player(eff.key), season=config.key_season(eff.key))
     last = eff[eff.season < season].sort_values("season").groupby("player").last()
     g = (season - last.season).astype(float)

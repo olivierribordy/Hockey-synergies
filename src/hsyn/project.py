@@ -22,7 +22,7 @@ from .evaluate import league_stats, starters
 from .finishing import L_FIN, L_FIN_G_FX, fit_fin_years
 from .fm import fit_ll_fm, synergy
 from .meta import season_scores
-from .rapm import L0, L1, fit_ll, forecast_effects, forecast_effects_prior, forecast_vals, player_part
+from .rapm import L0, L1, fit_ll, l0_5v5, forecast_effects, forecast_effects_prior, forecast_vals, player_part
 from .rows import load_ev2, load_pp, read_stints
 from .special import L_PP, fit_pp
 
@@ -140,8 +140,8 @@ def inputs_origin(S, s, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, 
 def _forecast5(eff5, S, info):
     """5v5 forecast to S: with the age / rookie prior if it was fitted, plain rho_g otherwise."""
     if info is not None and "prior" in eff5.attrs:
-        return forecast_effects_prior(eff5, S, info, eff5.attrs["prior"], L0, L1)
-    return forecast_effects(eff5, S, L0, L1)
+        return forecast_effects_prior(eff5, S, info, eff5.attrs["prior"], l0_5v5(), L1)
+    return forecast_effects(eff5, S, l0_5v5(), L1)
 
 
 def inputs_inseason(S, s, upto, chemistry=True, k=4, kappa=0.8, L_FIN=L_FIN, L_PP=L_PP, pos=None, info=None,

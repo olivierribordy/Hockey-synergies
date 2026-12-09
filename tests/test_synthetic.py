@@ -559,3 +559,16 @@ def test_separate_penalties(data):
     assert c.dfn.std() < 0.8 * a.dfn.std() and abs(c.off.std() / a.off.std() - 1) < 0.1
     f = rapm.forecast_effects_prior(c, 2024, info, c.attrs["prior"], (rapm.L0, 10 * rapm.L0), rapm.L1)
     assert np.isfinite(f.values).all()
+
+
+def test_l0_config(data):
+    from hsyn import config
+    a = rapm.fit_ll(YRS, l0=3e4)
+    try:
+        config.L0_5V5 = 3e4
+        b = rapm.fit_ll(YRS)
+        assert config.prior_tag() == "_u_l030000-30000"
+    finally:
+        config.L0_5V5 = None
+    assert np.allclose(a.off, b.off) and np.allclose(a.dfn, b.dfn)
+    assert config.prior_tag() == "_u"
