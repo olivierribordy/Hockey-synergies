@@ -773,3 +773,26 @@ def coaching_gap(base, team, pos, use=None, limits=None, keep_composition=True, 
     sa, sb = strengths(br, opt), strengths(br, d0)
     comp = {k: (sa[k] - sb[k]) if k in ("O5", "D5", "OP", "DP") else sa[k] / sb[k] for k in sa}
     return dict(coach=d0, optimal=opt, gd_coach=v0, gd_optimal=v, gap=v - v0, components=comp)
+
+
+# ----------------------------------------------------------------------------- league-level anchoring
+
+_ADD = ("O5", "D5", "OP", "DP")                  # log-scale strengths (the others are ratios)
+
+
+def league_offsets(base, sts):
+    """ANCHOR = 'league': mean gap, over teams, between the unanchored coach strengths `sts` = {team: strengths}
+    and the measured ones of `base` (difference for O5 / D5 / OP / DP, log ratio for F / G / PD / PT). The coach
+    deployment's structural biases (idealized lines, PP / PK coverage) are league-wide: removed by these offsets."""
+    off = {}
+    for k in ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT"):
+        obs = getattr(base, k, None)
+        d = [(v[k] - obs[T]) if k in _ADD else np.log(v[k] / obs[T]) for T, v in sts.items()
+             if obs is not None and k in v and T in obs.index and np.isfinite(v[k]) and (k in _ADD or v[k] > 0)]
+        if d:
+            off[k] = float(np.mean(d))
+    return off
+
+
+def apply_offsets(st, off):
+    return {k: (v - off[k] if k in _ADD else v * np.exp(-off[k])) if k in off else v for k, v in st.items()}

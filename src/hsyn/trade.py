@@ -102,10 +102,27 @@ def impact(base, swaps, s, st0=None, fut=None, NS=10_000, seed=0, tau=None):
 # ----------------------------------------------------------------------------- trades as roster changes
 
 KEYS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
+ANCHOR = "team"    # "team": s_obs + s(after) - s(before); "league": s(after) minus league-wide offsets
+
+
+def coach_offsets(base, pos, use=None, limits=None, br=None):
+    """League-wide offsets of the coach deployment (no moves, every team) vs the measured strengths of `base`:
+    deploy.league_offsets of the unanchored strengths (ANCHOR = 'league')."""
+    use = deploy.usage(base, pos) if use is None else use
+    br = deploy.with_replacement(base, use) if br is None else br
+    sts = {}
+    for T in base.teams:
+        try:
+            b0 = deploy.redeploy(base, T, pos, use=use, before=deploy.from_recent(base, T, pos), limits=limits)
+            sts[T] = deploy.strengths(br, b0)
+        except Exception:                                    # unusual roster: left out of the league mean
+            continue
+    return deploy.league_offsets(base, sts)
 
 
 def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=None, dressed=None, use=None,
-                 limits=None, unavailable=None, mode="coach", n_restarts=4, keep_composition=True, dress_by="usage"):
+                 limits=None, unavailable=None, mode="coach", n_restarts=4, keep_composition=True, dress_by="usage",
+                 anchor=None, offsets=None):
     """Effect of roster changes `moves` = {team: dict(out=[ids], in=[ids])} (any numbers, any positions).
 
     Each team is redeployed in coach mode (deploy.redeploy: dressing to 12F / 6D, rank cascade into lines,
@@ -118,9 +135,14 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
     mode='optimal': both rosters (before and after) are deployed optimally (deploy.optimize) -- the trade's value
     if the team were deployed as well as the model can, net of the coaching gap (which would otherwise count).
 
+    anchor='league' (default: module ANCHOR): s_trade = s_dep(after) - league offsets (coach_offsets, or `offsets`).
+
     Returns dict(model, teams = rating changes, deployments = {team: (before, after)}, sim if st0 / fut)."""
+    anchor = ANCHOR if anchor is None else anchor
     use = deploy.usage(base, pos) if use is None else use
     br = deploy.with_replacement(base, use)                    # knows replacement-level call-ups (IDs < 0)
+    if anchor == "league" and offsets is None:
+        offsets = coach_offsets(base, pos, use, limits, br)
     m, deps = base, {}
     for T, mv in moves.items():
         coach0 = deploy.from_recent(base, T, pos)
@@ -135,7 +157,10 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
                                      dep_ref=before, br=br)[0]
         sb, sa = deploy.strengths(br, before), deploy.strengths(br, after)
         st = {}
-        for k in KEYS:
+        if anchor == "league":
+            st = deploy.apply_offsets({k: v for k, v in sa.items() if k in KEYS and getattr(base, k, None) is not None
+                                       and np.isfinite(v)}, offsets)
+        for k in ([] if anchor == "league" else KEYS):
             obs = getattr(base, k, None)
             if obs is not None and k in sa and k in sb and np.isfinite(sa[k]) and np.isfinite(sb[k]) and sb[k] != 0:
                 st[k] = obs[T] + (sa[k] - sb[k]) if k in ("O5", "D5", "OP", "DP") else obs[T] * sa[k] / sb[k]

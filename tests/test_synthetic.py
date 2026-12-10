@@ -292,6 +292,11 @@ def test_roster_trade(data):
         assert [len(l) for l in a.lines] == [3] * 4 and [len(p) for p in a.pairs] == [2] * 3
         assert len(a.skaters()) == 18
     assert dd2 in r["deployments"]["T1"][1].skaters() and f1 in r["deployments"]["T2"][1].skaters()
+    # league anchoring: finite, and no-move changes average to ~0 over the league
+    off = trade.coach_offsets(base, pos, use)
+    r0 = trade.roster_trade(base, {T: {} for T in base.teams}, pos, use=use, anchor="league", offsets=off)
+    d = r0["teams"].d_GD_per_game
+    assert np.isfinite(d).all() and abs(d.mean()) < 0.05
 
 
 def test_toi_limits_and_ceiling(data):

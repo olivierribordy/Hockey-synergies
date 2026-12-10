@@ -195,7 +195,7 @@ def validate(seasons, pos, s, info=None, limits=None, chemistry=False, n_post=30
                     rows.append(row)
                 return rows
 
-            key = f"hist_ev{LOGIC}{prior_tag()}_{cache_tag}_{S}_{c}_{'_'.join(e.teams)}_{'_'.join(modes)}_{n_post}_{int(chemistry)}"
+            key = f"hist_ev{LOGIC}{'' if trade.ANCHOR == 'team' else '_' + trade.ANCHOR}{prior_tag()}_{cache_tag}_{S}_{c}_{'_'.join(e.teams)}_{'_'.join(modes)}_{n_post}_{int(chemistry)}"
             out += one_event() if cache_tag is None else memo(key, one_event)
             if verbose:
                 print(f"{S} {'/'.join(e.teams)} c={c}: {e.n_players} players ({time.time() - t0:.0f}s)", flush=True)
