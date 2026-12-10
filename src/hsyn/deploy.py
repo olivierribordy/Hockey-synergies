@@ -641,7 +641,7 @@ def compress(dep, lam=1.0, alpha=0.0):
     lam = 1, alpha = 0: unchanged. Calibrated on actual season ice time (preseason backtests)."""
     if lam == 1.0 and alpha == 0.0:
         return dep
-    flat = lambda s_: None if s_ is None or not len(s_) else lam * np.asarray(s_, float) + (1 - lam) / len(s_)
+    flat = lambda s_: s_ if s_ is None or not len(s_) else lam * np.asarray(s_, float) + (1 - lam) / len(s_)
     d = copy.copy(dep)
     d.line_share, d.pair_share = flat(dep.line_share), flat(dep.pair_share)
     d.pp_share, d.pk_share = flat(dep.pp_share), flat(dep.pk_share)

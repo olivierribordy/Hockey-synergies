@@ -600,3 +600,12 @@ def test_compress():
     assert len(c.lines) == 5 and len(c.pairs) == 4 and np.isclose(c.line_share[-1], 0.1)
     assert np.isclose(c.line_share[0], 0.9 * (0.5 * 0.4 + 0.5 * 0.25)) and np.isclose(c.pp_share[0], 0.6)
     assert len(d.lines) == 4                                     # original untouched
+
+
+def test_compress_empty_units():
+    import numpy as np
+    from hsyn import deploy
+    d = deploy.Deployment("T", [(1, 2, 3)], np.array([1.0]), [(21, 22)], np.array([1.0]),
+                          pp=[], pp_share=np.array([]), pk=[], pk_share=np.array([]))
+    c = deploy.compress(d, 0.5, 0.1)
+    assert len(c.pp_share) == 0 and len(c.pk_share) == 0 and np.isclose(c.line_share.sum(), 1)
