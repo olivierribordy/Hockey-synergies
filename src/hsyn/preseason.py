@@ -75,10 +75,11 @@ def opening_rosters(S, n_games=10, g_games=20):
     return {T: dict(skaters=sk.get(T, set()), goalies=gl.get(T, []), gp=gp.get(T, {})) for T in set(sk) | set(gl)}
 
 
-def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, lineup0="last", verbose=False):
+def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, lineup0="usage", verbose=False):
     """Models of season S at puck drop: 'static' (end of S-1, ratings of S) and 'roster' (opening-night rosters,
     coach redeployment, anchored). lineup0: lineup of the end-of-season deployment the redeployment starts from
-    (deploy.from_recent: 'last' = last game of S-1, 'usage' = the most-used units of the last n_recent games).
+    (deploy.from_recent: 'usage' = the most-used units of the last n_recent games, default; 'last' = last game
+    of S-1, unrepresentative at season's end: it exaggerated predicted changes, preseason backtests).
     Returns dict(static, roster, moves = {team: dict(out, in)}, deployments)."""
     ren = {o: n for n, o in RELOCATED.items()}
     played = season_scores(S - 1)
@@ -430,11 +431,12 @@ def absence_segments(fut, T, missed_T):
 
 
 def block_forecast(base, pos, fut, st0, rosters, missed=None, limits=None, NS=10_000, seed=0, tau=None, gs=None,
-                   use=None):
+                   use=None, lineup0="last"):
     """Projection with strengths that change at each return from absence, exactly per game: for each team, its
     games of `fut` are cut where an absent player returns (absence_segments); in each segment the players of
     `rosters` not absent are dressed 12F / 6D by usage, redeployed in coach mode from the team's recent deployment
     in `base` and anchored on its measured strength. One redeployment per segment: a team with no absence has one.
+    lineup0: starting lineup of the recent deployment ('last' in season, 'usage' from the previous season's end).
     -> dict(table (exp_pts, p10, p90, playoff), pts, model)."""
     use = deploy.usage(base, pos) if use is None else use
     br = deploy.with_replacement(base, use)
@@ -482,7 +484,7 @@ def forecast_season(S, inp, s, pos, names, rosters=None, missed=None, limits=Non
         tau = ot_rate(prev) if tau is None else tau
     rosters = fetch_rosters(sorted(set(sched.home))) if rosters is None else rosters
     return block_forecast(base, pos, sched, st0, rosters, resolve_missed(missed, names), limits, NS, seed,
-                          tau, gs=starts(S - 1))
+                          tau, gs=starts(S - 1), lineup0="usage")
 
 
 def forecast_rest(base, pos, names, st0, fut, missed=None, limits=None, NS=10_000, seed=0, tau=None,
