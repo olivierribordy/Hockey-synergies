@@ -146,18 +146,24 @@ def _after(base, br, use, pos, T, coach0, before, prev, dressed, goalies, gs, li
 COMPONENTS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
 
 
-def components(mods, teams=None, lam=None, alpha=0.0):
+def components(mods, teams=None, lam=None, alpha=0.0, anchor=True):
     """Predicted change of expected GD per game (vs the league-average team, neutral ice) from 'static' to
     'roster', one strength component at a time (the others at their static value), and the total.
     lam given: the roster strengths are recomputed from mods' (before, after) deployments compressed by
     deploy.compress(lam, alpha) (fast screening of the compression, no new models).
+    anchor=False: roster strengths = the after deployment's own strengths, s(after), instead of
+    s_obs + s(after) - s(before) (no coach reconstruction of the end-of-season deployment).
     -> DataFrame team x (d_O5, ..., d_PT, d_tot)."""
     from .deploy import _gd
     base, ros = mods["static"], mods["roster"]
     rows = {}
     for T in (teams or sorted(mods["moves"])):
         st0 = {k: getattr(base, k)[T] for k in COMPONENTS if getattr(base, k, None) is not None}
-        if lam is not None:
+        if not anchor:
+            after = mods["deployments"][T][1]
+            sa = deploy.strengths(mods["br"], deploy.compress(after, 1.0 if lam is None else lam, alpha))
+            st1 = {**st0, **{k: v for k, v in sa.items() if k in st0 and np.isfinite(v)}}
+        elif lam is not None:
             before, after = mods["deployments"][T]
             st1 = {**st0, **deploy.anchored(base, mods["br"], deploy.compress(after, lam, alpha),
                                              deploy.compress(before, lam, alpha), team=T)}
