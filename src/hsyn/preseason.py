@@ -75,9 +75,11 @@ def opening_rosters(S, n_games=10, g_games=20):
     return {T: dict(skaters=sk.get(T, set()), goalies=gl.get(T, []), gp=gp.get(T, {})) for T in set(sk) | set(gl)}
 
 
-def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, verbose=False):
+def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, lineup0="last", verbose=False):
     """Models of season S at puck drop: 'static' (end of S-1, ratings of S) and 'roster' (opening-night rosters,
-    coach redeployment, anchored). Returns dict(static, roster, moves = {team: dict(out, in)}, deployments)."""
+    coach redeployment, anchored). lineup0: lineup of the end-of-season deployment the redeployment starts from
+    (deploy.from_recent: 'last' = last game of S-1, 'usage' = the most-used units of the last n_recent games).
+    Returns dict(static, roster, moves = {team: dict(out, in)}, deployments)."""
     ren = {o: n for n, o in RELOCATED.items()}
     played = season_scores(S - 1)
     if set(RELOCATED) & set(season_scores(S).home):              # relocated team: its predecessor's games
@@ -91,7 +93,7 @@ def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, verbo
     for T in sorted(ros):
         if T not in base.teams:
             continue
-        coach0 = deploy.from_recent(base, T, pos)
+        coach0 = deploy.from_recent(base, T, pos, lineup=lineup0)
         before = deploy.redeploy(base, T, pos, use=use, before=coach0, limits=limits)
         prev = set(use.index[use.team == T])
         dressed = _regulars(ros[T]["skaters"], pos, use, ros[T].get("gp", {}))   # most games in the first n_games
@@ -442,7 +444,7 @@ def block_forecast(base, pos, fut, st0, rosters, missed=None, limits=None, NS=10
     for T, r in rosters.items():
         if T not in base.teams:
             continue
-        coach0 = deploy.from_recent(base, T, pos)
+        coach0 = deploy.from_recent(base, T, pos, lineup=lineup0)
         before = deploy.redeploy(base, T, pos, use=use, before=coach0, limits=limits)
         prev = set(use.index[use.team == T])
         seg, absent = absence_segments(fut, T, missed.get(T, {}))
