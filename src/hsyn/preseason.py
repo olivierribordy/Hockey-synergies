@@ -112,7 +112,7 @@ def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, lineu
     return dict(static=base, roster=m, moves=moves, deployments=deps, ctx=ctx, use=use, br=br, gs=gs, offsets=off)
 
 
-ANCHOR = "team"    # "team": s_obs + s(after) - s(before) per team; "league": s(after) minus a league-wide offset
+ANCHOR = "league"  # "team": s_obs + s(after) - s(before) per team; "league": s(after) minus a league-wide offset
 DEPLOY_LAM, DEPLOY_ALPHA = 1.0, 0.0  # deploy.compress of the before / after coach deployments (1, 0: unchanged)
 GOALIE_SHARES = "starts"           # "starts": last season's starts + 5 (any team); "rank": RANK_SPLIT by model rating
 RANK_SPLIT = (0.62, 0.30, 0.08)    # starter / backup / third goalie
