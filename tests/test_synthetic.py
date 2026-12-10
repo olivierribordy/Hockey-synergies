@@ -609,3 +609,17 @@ def test_compress_empty_units():
                           pp=[], pp_share=np.array([]), pk=[], pk_share=np.array([]))
     c = deploy.compress(d, 0.5, 0.1)
     assert len(c.pp_share) == 0 and len(c.pk_share) == 0 and np.isclose(c.line_share.sum(), 1)
+
+
+def test_league_offsets():
+    import types
+    import numpy as np, pandas as pd
+    from hsyn import preseason
+    obs = types.SimpleNamespace(O5=pd.Series({"A": 0.1, "B": -0.1}), F=pd.Series({"A": 1.1, "B": 0.9}))
+    for k in ("D5", "OP", "DP", "G", "PD", "PT"):
+        setattr(obs, k, None)
+    sts = {"A": dict(O5=0.3, F=1.21), "B": dict(O5=0.1, F=0.99)}
+    off = preseason.league_offsets(obs, sts)
+    assert np.isclose(off["O5"], 0.2) and np.isclose(off["F"], np.log(1.1))
+    adj = {T: preseason.apply_offsets(v, off) for T, v in sts.items()}
+    assert np.isclose(adj["A"]["O5"], 0.1) and np.isclose(adj["B"]["F"], 0.9)

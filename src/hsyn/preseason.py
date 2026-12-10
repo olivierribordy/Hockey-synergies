@@ -90,7 +90,7 @@ def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, lineu
     br = deploy.with_replacement(base, use)
     ros = opening_rosters(S, n_games)
     gs = starts(S - 1)
-    m, moves, deps, ctx = base, {}, {}, {}
+    m, moves, deps, ctx, sts = base, {}, {}, {}, {}
     for T in sorted(ros):
         if T not in base.teams:
             continue
@@ -100,15 +100,19 @@ def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, lineu
         dressed = _regulars(ros[T]["skaters"], pos, use, ros[T].get("gp", {}))   # most games in the first n_games
         st, after, out, inc = _after(base, br, use, pos, T, coach0, before, prev, dressed, ros[T]["goalies"], gs,
                                      limits)
-        m = deploy.with_deployment(m, None, st, team=T)
+        sts[T] = st
         moves[T] = dict(out=out, **{"in": inc})
         deps[T] = (before, after)
         ctx[T] = dict(coach0=coach0, before=before, prev=prev)
         if verbose:
             print(f"{T}: {len(out)} out, {len(inc)} in")
-    return dict(static=base, roster=m, moves=moves, deployments=deps, ctx=ctx, use=use, br=br, gs=gs)
+    off = league_offsets(base, sts) if ANCHOR == "league" else {}
+    for T, st in sts.items():
+        m = deploy.with_deployment(m, None, apply_offsets(st, off), team=T)
+    return dict(static=base, roster=m, moves=moves, deployments=deps, ctx=ctx, use=use, br=br, gs=gs, offsets=off)
 
 
+ANCHOR = "team"    # "team": s_obs + s(after) - s(before) per team; "league": s(after) minus a league-wide offset
 DEPLOY_LAM, DEPLOY_ALPHA = 1.0, 0.0  # deploy.compress of the before / after coach deployments (1, 0: unchanged)
 GOALIE_SHARES = "starts"           # "starts": last season's starts + 5 (any team); "rank": RANK_SPLIT by model rating
 RANK_SPLIT = (0.62, 0.30, 0.08)    # starter / backup / third goalie
@@ -138,9 +142,34 @@ def _after(base, br, use, pos, T, coach0, before, prev, dressed, goalies, gs, li
                             limits=limits)
     if g_now:
         after.goalies = _goalie_shares(g_now, gs, base.inp["gam"])
-    st = deploy.anchored(base, br, deploy.compress(after, DEPLOY_LAM, DEPLOY_ALPHA),
-                         deploy.compress(before, DEPLOY_LAM, DEPLOY_ALPHA), team=T)
+    if ANCHOR == "league":
+        sa = deploy.strengths(br, deploy.compress(after, DEPLOY_LAM, DEPLOY_ALPHA))
+        st = {k: v for k, v in sa.items() if getattr(base, k, None) is not None and np.isfinite(v)}
+    else:
+        st = deploy.anchored(base, br, deploy.compress(after, DEPLOY_LAM, DEPLOY_ALPHA),
+                             deploy.compress(before, DEPLOY_LAM, DEPLOY_ALPHA), team=T)
     return st, after, out, inc
+
+
+_ADD = ("O5", "D5", "OP", "DP")                  # log-scale strengths (the others are ratios)
+
+
+def league_offsets(base, sts):
+    """ANCHOR = 'league': mean gap, over teams, between the unanchored coach strengths `sts` = {team: strengths}
+    and the measured ones of `base` (difference for O5 / D5 / OP / DP, log ratio for F / G / PD / PT). The coach
+    deployment's structural biases (idealized lines, PP / PK coverage) are league-wide: removed by these offsets."""
+    off = {}
+    for k in COMPONENTS:
+        obs = getattr(base, k, None)
+        d = [(v[k] - obs[T]) if k in _ADD else np.log(v[k] / obs[T]) for T, v in sts.items()
+             if obs is not None and k in v and T in obs.index and np.isfinite(v[k]) and (k in _ADD or v[k] > 0)]
+        if d:
+            off[k] = float(np.mean(d))
+    return off
+
+
+def apply_offsets(st, off):
+    return {k: (v - off[k] if k in _ADD else v * np.exp(-off[k])) if k in off else v for k, v in st.items()}
 
 
 COMPONENTS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
@@ -278,8 +307,8 @@ def block_model(mods, block_rosters, fut, pos, limits=None, n_blocks=4):
         for r in block_rosters[T]:
             dressed = _regulars(r["skaters"], pos, use, r["skaters"])
             goalies = r["goalies"] or set(c["before"].goalies)
-            sts.append(_after(base, br, use, pos, T, c["coach0"], c["before"], c["prev"], dressed, goalies, gs,
-                              limits)[0])
+            sts.append(apply_offsets(_after(base, br, use, pos, T, c["coach0"], c["before"], c["prev"], dressed,
+                                            goalies, gs, limits)[0], mods.get("offsets", {})))
         gb[T], bst[T] = blocks.get(T, {}), sts
     return BlockModel(base, gb, bst)
 
@@ -462,6 +491,9 @@ def block_forecast(base, pos, fut, st0, rosters, missed=None, limits=None, NS=10
             goalies = (set(r["goalies"]) - ab) or set(before.goalies)
             sts.append(_after(base, br, use, pos, T, coach0, before, prev, dressed, goalies, gs, limits)[0])
         gb[T], bst[T] = seg, sts
+    if ANCHOR == "league":                                       # offsets from each team's first segment
+        off = league_offsets(base, {T: v[0] for T, v in bst.items() if v})
+        bst = {T: [apply_offsets(x, off) for x in v] for T, v in bst.items()}
     bm = BlockModel(base, gb, bst)
     pts = simulate(st0, fut, bm, NS, seed, tau=tau)
     tab = st0[[c for c in ("pts", "gp", "div", "conf") if c in st0]].assign(
