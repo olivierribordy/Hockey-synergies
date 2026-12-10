@@ -585,3 +585,18 @@ def test_volume_shrink():
     c = eff.loc[[2, 3], "off"].mean()
     assert abs(s.loc[2, "off"] - (c + 5 / 55 * (-0.1 - c))) < 1e-12
     assert abs(s.loc[1, "off"] - eff.loc[1, "off"]) < abs(s.loc[2, "off"] - eff.loc[2, "off"])
+
+
+def test_compress():
+    import numpy as np
+    from hsyn import deploy
+    d = deploy.Deployment("T", [(1, 2, 3), (4, 5, 6), (7, 8, 9), (10, 11, 12)], np.array([.4, .3, .2, .1]),
+                          [(21, 22), (23, 24), (25, 26)], np.array([.5, .3, .2]),
+                          pp=[(1, 2, 3, 21, 22), (4, 5, 6, 23, 24)], pp_share=np.array([.7, .3]),
+                          pk=[(1, 2, 21, 22)], pk_share=np.array([1.0]))
+    assert deploy.compress(d) is d
+    c = deploy.compress(d, 0.5, 0.1)
+    assert np.isclose(c.line_share.sum(), 1) and np.isclose(c.pair_share.sum(), 1) and np.isclose(c.pp_share.sum(), 1)
+    assert len(c.lines) == 5 and len(c.pairs) == 4 and np.isclose(c.line_share[-1], 0.1)
+    assert np.isclose(c.line_share[0], 0.9 * (0.5 * 0.4 + 0.5 * 0.25)) and np.isclose(c.pp_share[0], 0.6)
+    assert len(d.lines) == 4                                     # original untouched

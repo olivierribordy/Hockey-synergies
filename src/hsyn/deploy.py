@@ -634,6 +634,26 @@ def _gd(base, st, team):
     return 0.5 * ((h1 - a1) + (a2 - h2))
 
 
+def compress(dep, lam=1.0, alpha=0.0):
+    """Season-average version of a coach deployment: unit shares pulled toward equal shares,
+    s' = lam s + (1 - lam) / n_units (lines, pairs, PP and PK units), and a share alpha of 5v5 time given to a
+    replacement-level line and pair (REPL players: call-ups / depth covering injuries and line shuffling).
+    lam = 1, alpha = 0: unchanged. Calibrated on actual season ice time (preseason backtests)."""
+    if lam == 1.0 and alpha == 0.0:
+        return dep
+    flat = lambda s_: None if s_ is None or not len(s_) else lam * np.asarray(s_, float) + (1 - lam) / len(s_)
+    d = copy.copy(dep)
+    d.line_share, d.pair_share = flat(dep.line_share), flat(dep.pair_share)
+    d.pp_share, d.pk_share = flat(dep.pp_share), flat(dep.pk_share)
+    if alpha > 0 and len(dep.lines) and len(dep.pairs):
+        f0, d0 = REPL["F"], REPL["D"]
+        d.lines = list(dep.lines) + [(f0 - 7, f0 - 8, f0 - 9)]
+        d.pairs = list(dep.pairs) + [(d0 - 8, d0 - 9)]
+        d.line_share = np.append((1 - alpha) * d.line_share, alpha)
+        d.pair_share = np.append((1 - alpha) * d.pair_share, alpha)
+    return d
+
+
 def anchored(base, br, dep, dep_ref, team=None, s_ref=None):
     """Strengths of `dep` anchored on base's factual strengths, relative to the reference deployment dep_ref:
     s_obs + s(dep) - s(dep_ref) (ratios for F, G, PD, PT). br: base with replacement players."""

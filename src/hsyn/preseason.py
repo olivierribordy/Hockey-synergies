@@ -106,6 +106,7 @@ def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, verbo
     return dict(static=base, roster=m, moves=moves, deployments=deps, ctx=ctx, use=use, br=br, gs=gs)
 
 
+DEPLOY_LAM, DEPLOY_ALPHA = 1.0, 0.0  # deploy.compress of the before / after coach deployments (1, 0: unchanged)
 GOALIE_SHARES = "starts"           # "starts": last season's starts + 5 (any team); "rank": RANK_SPLIT by model rating
 RANK_SPLIT = (0.62, 0.30, 0.08)    # starter / backup / third goalie
 
@@ -134,22 +135,31 @@ def _after(base, br, use, pos, T, coach0, before, prev, dressed, goalies, gs, li
                             limits=limits)
     if g_now:
         after.goalies = _goalie_shares(g_now, gs, base.inp["gam"])
-    return deploy.anchored(base, br, after, before, team=T), after, out, inc
+    st = deploy.anchored(base, br, deploy.compress(after, DEPLOY_LAM, DEPLOY_ALPHA),
+                         deploy.compress(before, DEPLOY_LAM, DEPLOY_ALPHA), team=T)
+    return st, after, out, inc
 
 
 COMPONENTS = ("O5", "D5", "OP", "DP", "F", "G", "PD", "PT")
 
 
-def components(mods, teams=None):
+def components(mods, teams=None, lam=None, alpha=0.0):
     """Predicted change of expected GD per game (vs the league-average team, neutral ice) from 'static' to
     'roster', one strength component at a time (the others at their static value), and the total.
+    lam given: the roster strengths are recomputed from mods' (before, after) deployments compressed by
+    deploy.compress(lam, alpha) (fast screening of the compression, no new models).
     -> DataFrame team x (d_O5, ..., d_PT, d_tot)."""
     from .deploy import _gd
     base, ros = mods["static"], mods["roster"]
     rows = {}
     for T in (teams or sorted(mods["moves"])):
         st0 = {k: getattr(base, k)[T] for k in COMPONENTS if getattr(base, k, None) is not None}
-        st1 = {k: getattr(ros, k)[T] for k in COMPONENTS if getattr(ros, k, None) is not None}
+        if lam is not None:
+            before, after = mods["deployments"][T]
+            st1 = {**st0, **deploy.anchored(base, mods["br"], deploy.compress(after, lam, alpha),
+                                             deploy.compress(before, lam, alpha), team=T)}
+        else:
+            st1 = {k: getattr(ros, k)[T] for k in COMPONENTS if getattr(ros, k, None) is not None}
         g0 = _gd(base, st0, T)
         r = {f"d_{k}": _gd(base, {**st0, k: st1[k]}, T) - g0 for k in st1}
         r["d_tot"] = _gd(base, st1, T) - g0
