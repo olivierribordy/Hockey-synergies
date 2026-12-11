@@ -649,3 +649,13 @@ def test_gated_synergy():
     assert np.allclose(full, allp)
     g = fm.gated_synergy(units, U, {(1, 2)})
     assert np.allclose(g, [0.5, 0.0])
+
+
+def test_season_model(data):
+    from hsyn import workflow
+    names = meta.names(YRS)
+    pos = meta.positions(YRS)
+    M = workflow.season_model(2023, "synthetic-test", names, pos, refresh=True)
+    b = M["board"]
+    assert len(b) > 0 and np.isfinite(b["ctx5+all_nr"]).all()
+    assert set(M["mfit"]["eff"].key.map(lambda k: k % 100)) == {23}
