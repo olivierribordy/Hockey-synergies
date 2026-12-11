@@ -218,6 +218,71 @@ Goals as target (2023–2025): slope 1.5 ± 0.7. Caveat: the dressing rules were
 
 About 40% of the apparent coaching gap is real: about +0.05 GD/game. In-sample gaps from `coaching_gap` should be multiplied by about 0.4. Most of the apparent gain is on special teams.
 
+## Data from 2010-11 (Dec. 8, 2026)
+
+Seasons 2010-11 to 2026-27 (`config.FIRST_SEASON = 2010`). Over 99% of games pass the checks; xG calibrated within each season (Σp/ΣG 0.99). Prior estimates barely move ($g_{\text{off}}=0.166$, $g_{\text{dfn}}=0.007$); the top of the 2026-27 leaderboard is unchanged (McDavid 9.18, Draisaitl 9.06, Schaefer 7.62 goals above average).
+
+**Standings backtest, 9 seasons** (2015–2018, 2021–2025; projection from late November; RMSE in points):
+
+| Variant | RMSE |
+|---|---|
+| In-season model | **10.21** |
+| Projection from the season start | 10.59 |
+| Pace regressed to the mean | 11.30 |
+| Luszczyszyn (2024, 2025 only) | 10.68 (model: 9.52 on the same seasons) |
+
+**Arena bias in shot locations.** Spread across arenas of the home-minus-road shot distance: 1.5–2.4 ft per season before 2021 (MSG up to 8.6 ft), 0.75–0.95 ft from 2022 (puck and player tracking). `xg.rink_adjust` (quantile matching per arena-season, opt-in via `config.RINK_ADJUST`) removes it, but changes nothing downstream (preseason RMSE −0.02; trade slope 2015–19 $0.15\to0.19$). Not used by default.
+
+## Preseason projections from opening-night rosters (Dec. 8–11, 2026)
+
+`preseason.backtest`, 9 seasons, 280 team-seasons (expansion teams excluded). Variants: **static** = end-of-season strengths of $S-1$ with ratings forecast to $S$; **roster** = each team's opening-night roster (first 10 games), redeployed in coach mode; **roster_oracle** = the same with every player's actual availability by quarter of the season (validation, not a forecast); **prev_reg** = last season's points regressed halfway; `_cal` = predicted change shrunk by a factor fitted on the other seasons.
+
+| Variant | First version (Dec. 8) | **Final (Dec. 10)** | $\Delta$MSE vs static | $\Delta$ playoff log-loss |
+|---|---|---|---|---|
+| static | 12.62 | 12.62 | | |
+| roster | 13.00 | **12.53** | $+2.3\pm7.2$ | $+0.012\pm0.022$ |
+| roster_cal | 12.62 | **12.45** | $+4.2\pm4.0$ | |
+| roster_oracle | 12.57 | **12.03** | $+14.5\pm6.6$ | $+0.042\pm0.019$ |
+| prev_reg | 13.40 | 13.40 | | |
+
+Factor on the predicted change (per season, leave-one-season-out): first version 0.3 (roster) and 0.5 (oracle); final 0.40–0.69 (roster) and **0.81–1.12 (oracle)**. With availability known, predicted roster changes are on the right scale, so `roster_oracle` needs no calibration (calibrating it costs variance: 12.15). From opening-night rosters, about 57% of the predicted change is realized: in-season injuries and moves erode it, and `roster_cal` is the forecast to use.
+
+**What changed between the two versions: the deployment, not the ratings.**
+
+| Hypothesis for "predicted changes too large" | Test | Verdict |
+|---|---|---|
+| Goalie start shares, backups promoted | Shares by rating rank; components | No effect (12.48 vs 12.48); goalies ≤ 0.02 GD/game |
+| Impact tied to the team (team effect) | Forecast rating vs single-season rating, movers vs stayers (≥ 40 GP both seasons) | Ratio 0.97 (off), 0.98 (dfn), ±0.07–0.09: impact travels |
+| Usage term in the prior | Fits with and without, calibration by volume bin | Low-volume slope 0.20 → 0.24 |
+| Level penalty too weak | $\lambda_0=(3,4)\cdot10^4$ | Worse (static 12.73, `roster_oracle_cal` 12.66), changes still ×0.5 |
+| Low-volume forecasts too dispersed | Volume shrinkage, leave-one-season-out | Held-out MSE 161.5 vs 159.2 for "no change" |
+| **Coach-mode deployment** | Same forecast ratings, actual deployment of $S$ | **Slope 0.99 ± 0.21** ($R^2=0.092$) vs 0.30 ± 0.15 ($R^2=0.013$) |
+
+Player-level calibration by games in $S-1$ (slope of the single-season rating on the forecast, $\geq 40$ GP in $S$): 61+ GP 0.74 (off) / 0.63 (dfn); 1–20 GP with a short history 0.14 / 0.18, veterans with 1–20 GP 0.79 / 0.45. The low-volume slopes are partly selection (promoted players), and fixing them did not help at team level.
+
+Decomposition of the coach-mode change $\Delta_{\text{coach}}$ against the actual deployment of the first 10 games ($\Delta_{\text{act10}}$) and of the full season ($\Delta_{\text{act}}$): $\Delta_{\text{act}}=0.53\,(\pm0.04)\,\Delta_{\text{coach}}$, $\Delta_{\text{act10}}=0.69\,\Delta_{\text{coach}}$, $\Delta_{\text{act}}=0.78\,\Delta_{\text{act10}}$. By player category (rating × change in 5v5 minutes, team sums), slope of actual on predicted: arrivals 0.83 / 0.90, departures 0.63 / 0.68, **stayers 0.29 / 0.30**. Arrivals depend only on the after deployment; departures and stayers on the before. The before was rebuilt from the **last game** of $S-1$ (injuries, rest, call-ups at season's end), so a regular absent from it looked like a role change in the fall. Compressing unit shares toward equal shares (`deploy.compress`) did not help: the change happens within slots.
+
+Fixes, both without fitted parameters:
+1. `lineup0="usage"`: start from the most-used units of the last 40 games: $\Delta_{\text{act10}}$ slope 0.69 → 0.79, observed 0.30 → 0.42.
+2. **League anchoring** (`preseason.ANCHOR = "league"`, default): the team's strength is its coach deployment minus a league-wide offset per component (the structural gap between idealized and real deployments), instead of $s^{\text{obs}}+s(\text{after})-s(\text{before})$: slope 0.91, $R^2=0.87$ against the first 10 games; observed 0.57; centred MSE 155.5 vs 159.2 for "no change".
+
+**Trades keep team anchoring.** In-season, the last game is the current state and the before reconstruction is good. League anchoring there adds each team's own structural gap (sd of predicted changes 0.052 → 0.091) and lowers the slope (0.72 ± 0.23 → 0.48 ± 0.13). `trade.ANCHOR = "team"` stays the default.
+
+**Trades on 2010+ data** (817 team-events, 2015–2025, team anchoring): slope $0.72\pm0.23$; 2015–19 $0.15\pm0.40$, 2021–25 $1.13\pm0.26$. The era gap ($0.99\pm0.48$, split chosen after inspection) is not explained by arena bias or by the deployment fixes; treated as chance unless it recurs.
+
+## Chemistry and coaches' choices (Dec. 10, 2026)
+
+Pair synergy $s_{ij}=u_i^\top u_j$ (FM, 2010+ model) among forward pairs with at least 20 hours together at 5v5 (555 pairs): mean $+0.0033$, 73% positive; with 50+ hours (78 pairs), 91% positive. Regression on 555 pairs, HC1:
+
+| Term | $s_{ij}$ | $\cos(u_i,u_j)$ |
+|---|---|---|
+| log hours together | $+0.0032\pm0.0007$ | $+0.31\pm0.05$ |
+| log norms $\|u_i\|\|u_j\|$ | $+0.0026\pm0.0003$ | |
+| sum of offensive ratings | $-0.008\pm0.004$ | $+0.97\pm0.47$ |
+| product of offensive ratings | $+0.20\pm0.09$ | n.s. |
+
+Without the norms, the sum of ratings looked significant ($+0.0147\pm0.0044$): mostly a norm effect (stars have more ice time, so less shrunk vectors). The robust result: **pairs that last have aligned styles**, net of talent and norms. Coaches keep combinations the model sees as complementary; causality is open (an unmodelled line effect would be absorbed the same way). Known pairs net of talent and longevity: Matthews–Marner 94th percentile; Bergeron–Marchand, McDavid–Draisaitl, Kucherov–Point at or below expectation. Pairs that are almost never apart (the Sedins: cos 0.96, short vectors) have non-identifiable synergy, not zero synergy.
+
 ## Final model (fitted Dec. 2, 2026, seasons 2021-22 to 2026-27, with the usage prior)
 
 Estimates:
