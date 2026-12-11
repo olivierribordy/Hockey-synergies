@@ -540,13 +540,14 @@ def cv_usage(seasons=(2023, 2024, 2025), fracs=(0.1, 0.25, 0.5), info=None, chem
     return t, pd.Series(dict(total=d.sum(), mean=d.mean(), se=d.std(ddof=1) / np.sqrt(len(d)), n=len(d)))
 
 
-def season_l0_cv(S, l0s, info=None, verbose=True):
+def season_l0_cv(S, l0s, info=None, verbose=True, method="ridge"):
     """Level penalty for a season-only fit (workflow.season_model), by split-half cross-validation within
     season S: fit the 5v5 model on even (odd) games with each l0, Poisson deviance of the other half's xG
     (player part as offset, context refitted). The dynamic model's l0 is tuned with the random walk, which pools
-    seasons; alone, one season needs much more shrinkage. -> Series l0 -> total held-out deviance."""
+    seasons; alone, one season needs much more shrinkage. method='l1': Laplace prior (rapm.fit_ll_l1), l0s are
+    then its lam values (info ignored). -> Series l0 -> total held-out deviance."""
     from .project import _season_slice
-    from .rapm import fit_ll, player_part, residuals_log
+    from .rapm import fit_ll, fit_ll_l1, player_part, residuals_log
     from .rows import fit_games, load_ev2
     r_all = load_ev2([S], "xg")
     r_all = r_all[r_all.dur > 0]
@@ -555,7 +556,7 @@ def season_l0_cv(S, l0s, info=None, verbose=True):
         dev = 0.0
         for h in (0, 1):
             with fit_games(lambda g, h=h: g % 2 == h):
-                e = fit_ll([S], l0=l0, info=info)
+                e = fit_ll_l1([S], l0) if method == "l1" else fit_ll([S], l0=l0, info=info)
             fx = pd.DataFrame(dict(off=_season_slice(e.key, e.off, S), dfn=_season_slice(e.key, e.dfn, S)))
             r = r_all[r_all.game % 2 != h]
             off = player_part(r, fx)

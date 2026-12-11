@@ -665,3 +665,14 @@ def test_season_l0_cv(data):
     from hsyn import evaluate
     d = evaluate.season_l0_cv(2023, [1e4, 1e5], verbose=False)
     assert len(d) == 2 and np.isfinite(d.values).all()
+
+
+def test_fit_ll_l1(data):
+    from hsyn import evaluate
+    a = rapm.fit_ll([2023], l0=1e5)
+    b = rapm.fit_ll_l1([2023], lam=1e2, n_lla=4)
+    assert np.isfinite(b.off).all() and len(b) == len(a)
+    big = rapm.fit_ll_l1([2023], lam=1e6, n_lla=4)
+    assert big.off.abs().max() < 0.5 * b.off.abs().max() + 1e-9
+    d = evaluate.season_l0_cv(2023, [1e2, 1e4], verbose=False, method="l1")
+    assert np.isfinite(d.values).all()

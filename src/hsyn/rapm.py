@@ -244,6 +244,35 @@ def fit_ll(years, n_iter=15, l0=None, l1=L1, upto=None, info=None, l1_cur=None, 
     return out
 
 
+def fit_ll_l1(years, lam, n_lla=8, eps=1e-3, l0_start=None, n_iter=15, upto=None):
+    """Log-link RAPM with a Laplace (L1) prior on player effects instead of the Gaussian ridge, for a season-only
+    fit (no random walk, no prior design): penalty lam * mu0 * sum |beta| on offense and defense effects, fitted by
+    local linear approximation (Gramacy et al. use a Laplace / gamma-lasso prior): each round is the ridge IRLS with
+    per-coefficient penalty lam / (|beta_old| + eps). Large, well-measured effects are shrunk less than with a
+    ridge, small noisy ones more (toward exactly 0 as eps -> 0). Starts from the ridge fit with l0_start."""
+    r = load_ev2(years, "xg", upto=upto)
+    X, keys, cc = design_ps(r)
+    Q, nC = len(keys), len(cc)
+    e, Y, ic = r.dur.values / 3600, r.y.values, 2 * Q
+    beta = np.zeros(X.shape[1])
+    beta[ic] = np.log(Y.sum() / e.sum())
+    mu0 = np.exp(beta[ic]) / 3600
+    l0s = l0_5v5(l0_start)
+    w = np.r_[np.full(Q, pair(l0s)[0]), np.full(Q, pair(l0s)[1])]
+    for rnd in range(n_lla + 1):
+        Pl = mu0 * sp.block_diag([sp.diags(w), sp.csr_matrix((nC, nC))]).tocsr()
+        for _ in range(n_iter):
+            eta = X @ beta
+            mu = e * np.exp(eta)
+            new = solve_pcg((X.T @ sp.diags(mu) @ X).tocsr() + Pl, X.T @ (mu * (eta + (Y - mu) / mu)), x0=beta)
+            done = np.max(np.abs(new - beta)) < 1e-6
+            beta = new
+            if done:
+                break
+        w = lam / (np.abs(beta[:2 * Q]) + eps)
+    return pd.DataFrame(dict(key=keys, off=beta[:Q], dfn=beta[Q:2 * Q]))
+
+
 def forecast_effects_prior(eff, season, info, prior, l0=None, l1=L1, center=AGE_CENTER):
     """Forecast with drift: rho_g (beta_last + g a(age_mid)), a = theta_0 + theta_1 (age - center);
     players debuting in `season` (no earlier effect) get the rookie mean m. Indexed by player."""
