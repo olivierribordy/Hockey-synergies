@@ -659,3 +659,9 @@ def test_season_model(data):
     b = M["board"]
     assert len(b) > 0 and np.isfinite(b["ctx5+all_nr"]).all()
     assert set(M["mfit"]["eff"].key.map(lambda k: k % 100)) == {23}
+
+
+def test_season_l0_cv(data):
+    from hsyn import evaluate
+    d = evaluate.season_l0_cv(2023, [1e4, 1e5], verbose=False)
+    assert len(d) == 2 and np.isfinite(d.values).all()

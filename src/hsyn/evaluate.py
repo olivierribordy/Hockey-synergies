@@ -538,3 +538,32 @@ def cv_usage(seasons=(2023, 2024, 2025), fracs=(0.1, 0.25, 0.5), info=None, chem
     p = t.pivot_table(index=["S", "frac"], columns="usage", values="deviance")
     d = p[True] - p[False]
     return t, pd.Series(dict(total=d.sum(), mean=d.mean(), se=d.std(ddof=1) / np.sqrt(len(d)), n=len(d)))
+
+
+def season_l0_cv(S, l0s, info=None, verbose=True):
+    """Level penalty for a season-only fit (workflow.season_model), by split-half cross-validation within
+    season S: fit the 5v5 model on even (odd) games with each l0, Poisson deviance of the other half's xG
+    (player part as offset, context refitted). The dynamic model's l0 is tuned with the random walk, which pools
+    seasons; alone, one season needs much more shrinkage. -> Series l0 -> total held-out deviance."""
+    from .project import _season_slice
+    from .rapm import fit_ll, player_part, residuals_log
+    from .rows import fit_games, load_ev2
+    r_all = load_ev2([S], "xg")
+    r_all = r_all[r_all.dur > 0]
+    out = {}
+    for l0 in l0s:
+        dev = 0.0
+        for h in (0, 1):
+            with fit_games(lambda g, h=h: g % 2 == h):
+                e = fit_ll([S], l0=l0, info=info)
+            fx = pd.DataFrame(dict(off=_season_slice(e.key, e.off, S), dfn=_season_slice(e.key, e.dfn, S)))
+            r = r_all[r_all.game % 2 != h]
+            off = player_part(r, fx)
+            mu_rate = r.rate.values - residuals_log(r, off)
+            ex = r.dur.values / 3600
+            Y, mu = r.rate.values * ex, mu_rate * ex
+            dev += 2 * float(np.sum(np.where(Y > 0, Y * np.log(np.maximum(Y, 1e-300) / mu), 0.0) - (Y - mu)))
+        out[l0] = dev
+        if verbose:
+            print(f"l0 = {l0:g}: held-out deviance {dev:.2f}", flush=True)
+    return pd.Series(out)

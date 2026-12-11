@@ -35,21 +35,24 @@ def final_model(years, tag, k=4, mu_rel=0.8, refresh=False, verbose=False, prior
                 penfit=penfit, pen=penfit["table"])
 
 
-def season_model(S, tag, names, pos, info=None, k=4, mu_rel=0.8, refresh=False):
+def season_model(S, tag, names, pos, info=None, k=4, mu_rel=0.8, l0=None, refresh=False):
     """Season-only model: every component fitted on season S alone (no link to earlier seasons, no aging),
     shrunk only toward the league mean (and, with info, the season's own rookie / usage prior). Ratings say how
     well players played this season, net of teammates, opponents and luck (xG, shrunk finishing and goaltending),
     rather than the dynamic model's best estimate of their current talent. Returns the final_model keys plus
-    board = value.pace_board of S (goals above average, centred by position) and gk (goalies)."""
+    board = value.pace_board of S (goals above average, centred by position) and gk (goalies).
+    l0: level penalty of the 5v5 fit; one season alone needs far more than the dynamic model's (pick it with
+    evaluate.season_l0_cv). None: the dynamic model's value (under-shrunk for a single season)."""
     from . import value
     ys = [S]
-    mfit = cache.memo(f"season_mfit{prior_tag() if info is not None else ''}_{S}_{tag}", fm.fit_ll_fm, ys, k=k,
-                      mu_rel=mu_rel, info=info, refresh=refresh)
+    lt = "" if l0 is None else f"_l0{l0:g}"
+    mfit = cache.memo(f"season_mfit{prior_tag() if info is not None else ''}{lt}_{S}_{tag}", fm.fit_ll_fm, ys, k=k,
+                      mu_rel=mu_rel, info=info, l0=l0, refresh=refresh)
     s = finishing.shots_with_goalies(ys)
     finfit = cache.memo(f"season_fin_{S}_{tag}", finishing.fit_finishing, s, refresh=refresh)
     s = finishing.attach_effects(s, finfit["phi"], finfit["gam"])
     fin, gk = finishing.season_tables(s, names)
-    ppfit = cache.memo(f"season_pp{prior_tag() if info is not None else ''}_{S}_{tag}", special.fit_pp, ys,
+    ppfit = cache.memo(f"season_pp{prior_tag() if info is not None else ''}{lt}_{S}_{tag}", special.fit_pp, ys,
                        mfit["eff"], refresh=refresh)
     ppo, pkd = special.pp_tables(ppfit, mfit["eff"], names)
     penfit = cache.memo(f"season_pen_{S}_{tag}", penalties.fit_all, ys, pos, names, refresh=refresh)
