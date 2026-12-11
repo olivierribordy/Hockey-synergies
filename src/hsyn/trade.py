@@ -110,6 +110,7 @@ def coach_offsets(base, pos, use=None, limits=None, br=None):
     deploy.league_offsets of the unanchored strengths (ANCHOR = 'league')."""
     use = deploy.usage(base, pos) if use is None else use
     br = deploy.with_replacement(base, use) if br is None else br
+    deploy.set_gate(base, br)                                  # config.SYNERGY_GATE
     sts = {}
     for T in base.teams:
         try:
@@ -141,6 +142,7 @@ def roster_trade(base, moves, pos, st0=None, fut=None, NS=10_000, seed=0, tau=No
     anchor = ANCHOR if anchor is None else anchor
     use = deploy.usage(base, pos) if use is None else use
     br = deploy.with_replacement(base, use)                    # knows replacement-level call-ups (IDs < 0)
+    deploy.set_gate(base, br)                                  # config.SYNERGY_GATE
     if anchor == "league" and offsets is None:
         offsets = coach_offsets(base, pos, use, limits, br)
     m, deps = base, {}

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from .fm import synergy
+from .fm import gated_synergy, synergy
 from .rapm import player_part
 from .rows import read_stints
 from . import meta
@@ -186,7 +186,8 @@ def from_recent(base, team, pos, lineup="last", n_pp=4, n_pk=4):
 # ----------------------------------------------------------------------------- strengths of a deployment
 
 def strengths(base, dep):
-    """Team strengths (O5, D5, OP, DP, F, G, PD, PT) of deployment `dep`, on the league scale of `base`."""
+    """Team strengths (O5, D5, OP, DP, F, G, PD, PT) of deployment `dep`, on the league scale of `base`.
+    If base has `known_pairs` (set_gate), synergy counts only pairs already observed together."""
     inp = base.inp
     eff, U, k = inp["eff"], inp.get("U"), inp.get("k", 4)
     o = lambda ids: eff.off.reindex(list(ids)).fillna(0).sum()
@@ -194,8 +195,13 @@ def strengths(base, dep):
     units, w = dep.units5()
     if not len(units):                                           # no lines / pairs: placeholder unit
         units, w = [()], np.array([0.0])
-    f = synergy(pd.DataFrame(dict(off=[np.array(u, dtype=np.int64) for u in units])), U, np.ones(k)) \
-        if U is not None and sum(map(len, units)) else np.zeros(len(units))
+    known = getattr(base, "known_pairs", None)
+    if U is None or not sum(map(len, units)):
+        f = np.zeros(len(units))
+    elif known is not None:                                      # config.SYNERGY_GATE: known pairs only
+        f = gated_synergy(units, U, known)
+    else:
+        f = synergy(pd.DataFrame(dict(off=[np.array(u, dtype=np.int64) for u in units])), U, np.ones(k))
     a = np.array([o(u) for u in units]) + f
     b = np.array([d(u) for u in units])
     out = {}
@@ -796,3 +802,15 @@ def league_offsets(base, sts):
 
 def apply_offsets(st, off):
     return {k: (v - off[k] if k in _ADD else v * np.exp(-off[k])) if k in off else v for k, v in st.items()}
+
+
+def set_gate(*models):
+    """config.SYNERGY_GATE: attach to models the pairs already observed together (fm.known_pairs of the first),
+    so that deployment strengths give new pairs no synergy. No-op when the option is off."""
+    from . import config
+    from .fm import known_pairs
+    if not config.SYNERGY_GATE or not models:
+        return
+    kp = known_pairs(models[0])
+    for m in models:
+        m.known_pairs = kp

@@ -67,6 +67,7 @@ USAGE_PRIOR = True
 RINK_ADJUST = False         # xG: arena correction of shot distance (xg.rink_adjust); refit xG to apply
 
 
+SYNERGY_GATE = False       # deployment synergy only for pairs already observed together (deploy.set_gate)
 L0_5V5 = None              # level penalty of the 5v5 ratings: None = rapm.L0 (1e4), a scalar, or (offense, defense)
 
 

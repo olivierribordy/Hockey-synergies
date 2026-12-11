@@ -88,6 +88,7 @@ def preseason_models(S, inp, s, pos, limits=None, n_games=10, n_recent=40, lineu
     base = TeamModel(S - 1, inp, played, s, n_recent)
     use = deploy.usage(base, pos)
     br = deploy.with_replacement(base, use)
+    deploy.set_gate(base, br)                                  # config.SYNERGY_GATE
     ros = opening_rosters(S, n_games)
     gs = starts(S - 1)
     m, moves, deps, ctx, sts = base, {}, {}, {}, {}
@@ -457,6 +458,7 @@ def block_forecast(base, pos, fut, st0, rosters, missed=None, limits=None, NS=10
     -> dict(table (exp_pts, p10, p90, playoff), pts, model)."""
     use = deploy.usage(base, pos) if use is None else use
     br = deploy.with_replacement(base, use)
+    deploy.set_gate(base, br)                                  # config.SYNERGY_GATE
     gs = {} if gs is None else gs
     missed = missed or {}
     gb, bst = {}, {}

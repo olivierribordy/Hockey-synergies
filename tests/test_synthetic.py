@@ -297,6 +297,15 @@ def test_roster_trade(data):
     r0 = trade.roster_trade(base, {T: {} for T in base.teams}, pos, use=use, anchor="league", offsets=off)
     d = r0["teams"].d_GD_per_game
     assert np.isfinite(d).all() and abs(d.mean()) < 0.05
+    # synergy gating: runs, a no-move trade is still exactly zero, and the trade is finite
+    from hsyn import config
+    try:
+        config.SYNERGY_GATE = True
+        assert trade.roster_trade(base, {"T1": {}}, pos, use=use)["teams"].d_GD_per_game.abs().max() < 1e-12
+        rg = trade.roster_trade(base, {"T1": {"out": [f1], "in": [dd2]}, "T2": {"out": [dd2], "in": [f1]}}, pos, use=use)
+        assert np.isfinite(rg["teams"].d_GD_per_game).all()
+    finally:
+        config.SYNERGY_GATE = False
 
 
 def test_toi_limits_and_ceiling(data):
@@ -628,3 +637,15 @@ def test_league_offsets():
     assert np.isclose(off["O5"], 0.2) and np.isclose(off["F"], np.log(1.1))
     adj = {T: preseason.apply_offsets(v, off) for T, v in sts.items()}
     assert np.isclose(adj["A"]["O5"], 0.1) and np.isclose(adj["B"]["F"], 0.9)
+
+
+def test_gated_synergy():
+    import numpy as np, pandas as pd
+    from hsyn import fm
+    U = pd.DataFrame([[1.0, 0.0], [0.5, 0.5], [0.0, 1.0]], index=[1, 2, 3])
+    units = [(1, 2, 3), (1, 3)]
+    full = fm.synergy(pd.DataFrame(dict(off=[np.array(u) for u in units])), U, np.ones(2))
+    allp = fm.gated_synergy(units, U, fm.rows_pairs(units))
+    assert np.allclose(full, allp)
+    g = fm.gated_synergy(units, U, {(1, 2)})
+    assert np.allclose(g, [0.5, 0.0])

@@ -29,6 +29,57 @@ def synergy(r, U, lam):
     return 0.5 * ((s ** 2) * lam).sum(1) - 0.5 * q
 
 
+def gated_synergy(units, U, known):
+    """Synergy of units (tuples of attacking skaters) counting only pairs in `known` (set of sorted ID pairs
+    already observed together): sum over known pairs {i, j} in the unit of u_i . u_j (Lambda = I). A new pair adds
+    nothing beyond the multiplicative model (out-of-sample test: predicted synergy of new pairs does not
+    materialize; that of established pairs does)."""
+    Ud = {}
+    out = np.zeros(len(units))
+    for k, u in enumerate(units):
+        u = sorted(int(i) for i in u)
+        for a in range(len(u)):
+            for b in range(a + 1, len(u)):
+                if (u[a], u[b]) in known:
+                    for x in (u[a], u[b]):
+                        if x not in Ud:
+                            Ud[x] = U.loc[x].values if x in U.index else None
+                    if Ud[u[a]] is not None and Ud[u[b]] is not None:
+                        out[k] += float(Ud[u[a]] @ Ud[u[b]])
+    return out
+
+
+def rows_pairs(off_lists):
+    """Set of sorted ID pairs that appear together in attacking skater lists."""
+    out = set()
+    for sk in off_lists:
+        u = sorted(int(i) for i in sk)
+        out.update((u[a], u[b]) for a in range(len(u)) for b in range(a + 1, len(u)))
+    return out
+
+
+def season_pairs(y):
+    """Pairs of skaters observed together at 5v5 (attacking side) in season y."""
+    from .rows import load_ev2
+    return rows_pairs(load_ev2([y], "xg").off.values)
+
+
+_KNOWN = {}
+
+
+def known_pairs(base):
+    """Pairs observed together before `base`'s data ends: every season from config.FIRST_SEASON to base.S - 1
+    (cached) plus the rows of base itself."""
+    from . import cache, config
+    S = int(base.S)
+    if S not in _KNOWN:
+        hist = set()
+        for y in range(config.FIRST_SEASON, S):
+            hist |= cache.memo(f"season_pairs_{y}", season_pairs, y)
+        _KNOWN[S] = hist
+    return _KNOWN[S] | rows_pairs(base.r.off.values)
+
+
 def extremes(M, k=5):
     """k largest and k smallest eigenvalues of a sparse symmetric matrix."""
     top = np.sort(spla.eigsh(M, k=k, which="LA", return_eigenvectors=False))[::-1]
