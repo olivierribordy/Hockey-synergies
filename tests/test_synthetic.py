@@ -659,6 +659,11 @@ def test_season_model(data):
     b = M["board"]
     assert len(b) > 0 and np.isfinite(b["ctx5+all_nr"]).all()
     assert set(M["mfit"]["eff"].key.map(lambda k: k % 100)) == {23}
+    from hsyn import value
+    ids = list(b.index)
+    info = pd.DataFrame(dict(birth=pd.Timestamp("2003-01-01")), index=ids)
+    A = value.award_boards(2023, M, names, info, {2022: pd.Series(dtype=float)}, n=5)
+    assert len(A["hart"]) == 5 and np.isfinite(A["calder"].above_rookie).all()
 
 
 def test_season_l0_cv(data):
@@ -676,3 +681,12 @@ def test_fit_ll_l1(data):
     assert big.off.abs().max() < 0.5 * b.off.abs().max() + 1e-9
     d = evaluate.season_l0_cv(2023, [1e2, 1e4], verbose=False, method="l1")
     assert np.isfinite(d.values).all()
+
+
+def test_calder_rule():
+    import pandas as pd
+    from hsyn import value
+    info = pd.DataFrame(dict(birth=pd.to_datetime(["2005-01-01", "2005-01-01", "2005-01-01", "1990-01-01"])),
+                        index=[1, 2, 3, 4])
+    app = {2024: pd.Series({2: 30.0, 3: 6.0}), 2025: pd.Series({3: 7.0, 1: 10.0})}
+    assert value.calder_eligible(2026, [1, 2, 3, 4], info, app) == {1}

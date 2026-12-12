@@ -193,3 +193,45 @@ def qoc(y, mfit, names=None, k=4):
     for c in ("qoc_att", "qoc_def"):
         out[c + "_pct"] = out[c].rank(pct=True)
     return out
+
+
+def calder_eligible(S, ids, info, appearances):
+    """NHL Calder rule for season S: at most 25 games in any earlier season, fewer than two earlier seasons with
+    6+ games, under 26 on September 15 of S. appearances = {season: Series games played by player} (skaters
+    dressed, goalies in net), for every earlier season available. -> set of eligible IDs."""
+    age = (pd.Timestamp(f"{S}-09-15") - pd.to_datetime(info.birth)).dt.days / 365.25
+    out = set()
+    for i in ids:
+        g = [appearances[y].get(i, 0) for y in appearances if y < S]
+        if max(g, default=0) <= 25 and sum(x >= 6 for x in g) < 2 and age.get(i, 99) < 26:
+            out.add(i)
+    return out
+
+
+def award_boards(S, M, names, info, appearances, n=15):
+    """Award races from a season-only model M (workflow.season_model, ideally with l0 from
+    evaluate.season_l0_cv): Hart (all skaters), Norris (D), Selke (forwards: 5v5 defence + PK), Calder (eligible
+    skaters, ranked by value above the average rookie, the season's rookie prior), Vezina (goals saved above
+    expected), and rookie goalies. Totals in goals above the average player of the position, cumulative."""
+    b = M["board"].copy()
+    b["total"] = b["ctx5+all_nr"]
+    lb = leaderboard(S, M["mfit"], names)
+    b["off5"] = (lb.ctx_off * lb.toi / 60).reindex(b.index)
+    b["def5"] = (lb.ctx_def * lb.toi / 60).reindex(b.index)
+    b["selke"] = b.def5 + b.pk
+    pr = M["mfit"]["eff"].attrs.get("prior", {})
+    mub = _fitted(S, M["mfit"])[3]
+    per60 = mub * (np.expm1(pr.get("m_off", 0.0)) - np.expm1(-pr.get("m_dfn", 0.0)))
+    b["above_rookie"] = b.total - per60 * b.toi5 / 60
+    rook = calder_eligible(S, b.index, info, appearances)
+    cols = ["name", "team", "pos", "gp", "off5", "def5", "pp", "pk", "fin", "pen", "total"]
+    gk = M["gk"][M["gk"].season == S].sort_values("saved", ascending=False)
+    gk_r = gk[gk.goalie.isin(calder_eligible(S, gk.goalie, info, appearances))]
+    gcols = ["name", "shots", "xga", "GA", "saved"]
+    return dict(
+        hart=b.sort_values("total", ascending=False)[cols].head(n),
+        norris=b[b.pos == "D"].sort_values("total", ascending=False)[cols].head(n),
+        selke=b[b.pos == "F"].sort_values("selke", ascending=False)[["name", "team", "gp", "def5", "pk", "selke"]].head(n),
+        calder=b.loc[sorted(rook)].sort_values("above_rookie", ascending=False)[cols + ["above_rookie"]].head(n),
+        vezina=gk[gcols].head(n), calder_goalies=gk_r[gcols].head(5),
+        rookie_per60=per60, board=b)

@@ -33,6 +33,17 @@ def games_played(S):
     return pd.Series(c, dtype=float)
 
 
+def appearances(S):
+    """Games played in season S: skaters dressed (roster spots) and goalies who were in net. Series by player ID."""
+    from collections import Counter
+    c = Counter()
+    for _, j in iter_pbp(S):
+        c.update(p["playerId"] for p in j["rosterSpots"] if p.get("positionCode") != "G")
+        c.update({pl["details"]["goalieInNetId"] for pl in j.get("plays", [])
+                  if pl.get("details", {}).get("goalieInNetId")})
+    return pd.Series(c, dtype=float)
+
+
 def game_teams(years):
     """game ID -> (home abbrev, away abbrev)."""
     out = {}
