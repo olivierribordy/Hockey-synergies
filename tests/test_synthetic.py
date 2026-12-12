@@ -690,3 +690,13 @@ def test_calder_rule():
                         index=[1, 2, 3, 4])
     app = {2024: pd.Series({2: 30.0, 3: 6.0}), 2025: pd.Series({3: 7.0, 1: 10.0})}
     assert value.calder_eligible(2026, [1, 2, 3, 4], info, app) == {1}
+
+
+def test_chem_heldout(data):
+    from hsyn import evaluate
+    out = {v: evaluate.chem_heldout(2023, 0.5, v, k=2, pair_min_h=0.05, l_pair=1e4) for v in ["none", "fm", "pairs"]}
+    out["fm1"] = evaluate.chem_heldout(2023, 0.5, "fm1", mu_u=out["fm"]["mu_u"], pair_min_h=0.05)
+    for v, o in out.items():
+        assert np.isfinite(o["deviance"]) and o["dev_established"] <= o["deviance"] + 1e-9, v
+    e = rapm.fit_ll(YRS, pair_min_h=0.05, l_pair=1e4)
+    assert len(e.attrs["pairs"]) > 0 and np.isfinite(e.attrs["pairs"].values).all()

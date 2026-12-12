@@ -568,3 +568,58 @@ def season_l0_cv(S, l0s, info=None, verbose=True, method="ridge"):
         if verbose:
             print(f"l0 = {l0:g}: held-out deviance {dev:.2f}", flush=True)
     return pd.Series(out)
+
+
+def chem_heldout(S, frac, variant, info=None, k=4, kappa=0.8, mu_u=None, pair_min_h=5.0, l_pair=3e4):
+    """Out-of-sample test of the chemistry term's form (inseason_heldout design: fit on seasons <= S cut after a
+    fraction `frac` of S, quasi-Poisson deviance of the rest of S's 5v5 xG).
+
+    variant: 'none' (multiplicative model only), 'fm' (k style vectors, the model's term), 'fm1' (rank 1: one
+    'amplifier' parameter per player, s_ij = u_i u_j; mu_u fixed, e.g. the k-vector fit's), 'pairs' (one
+    unstructured effect per attacking pair with pair_min_h+ hours together before the cutoff, ridge l_pair).
+    Returns deviance on all held-out rows and on rows whose attacking unit holds at least one pair with
+    pair_min_h+ hours before the cutoff ('established'), plus mu_u of an FM fit."""
+    import scipy.sparse as sp
+    from .fm import _irls_offset
+    from .project import _forecast5, _season_slice
+    from .rapm import pair_design, pair_hours_rows
+    from .rows import context
+    games = np.sort(season_scores(S).index.values)
+    upto = int(games[int(frac * len(games)) - 1])
+    years = list(range(config.FIRST_SEASON, S + 1))
+    U, gam, mu_out = None, None, None
+    if variant in ("fm", "fm1"):
+        kk = k if variant == "fm" else 1
+        m = fit_ll_fm(years, k=kk, mu_u=mu_u, mu_rel=None if mu_u is not None else kappa, upto=upto, info=info)
+        eff5, U = m["eff"], m["U"]
+        mu_out = mu_u if mu_u is not None else kappa * m["lam_over"][-1]
+    elif variant == "pairs":
+        eff5 = fit_ll(years, upto=upto, info=info, pair_min_h=pair_min_h, l_pair=l_pair)
+        gam = eff5.attrs["pairs"]
+    else:
+        eff5 = fit_ll(years, upto=upto, info=info)
+    eff = pd.DataFrame(dict(off=_season_slice(eff5.key, eff5.off, S), dfn=_season_slice(eff5.key, eff5.dfn, S)))
+    eff = eff.combine_first(_forecast5(eff5, S, info))
+    r_tr = load_ev2(years, "xg", upto=upto)
+    ph = pair_hours_rows(r_tr)
+    est_pairs = list(ph.index[ph >= pair_min_h])
+    r = load_ev2([S], "xg")
+    r = r[r.game > upto].reset_index(drop=True)
+    f = player_part(r, eff)
+    if U is not None:
+        f = f + synergy(r, U, np.ones(U.shape[1]))
+    if gam is not None and len(gam):
+        f = f + pair_design(r, [tuple(x) for x in gam.index]) @ gam.values
+    est = np.asarray(pair_design(r, est_pairs).sum(1)).ravel() > 0
+    C = sp.csr_matrix(context(r).values.astype(float))
+    e, Y = r.dur.values / 3600, r.y.values
+    b0 = np.zeros(C.shape[1])
+    b0[0] = np.log(Y.sum() / e.sum())
+    b = _irls_offset(C, Y, e, 1e-8 * sp.identity(C.shape[1]).tocsr(), f, b0)
+    mu = e * np.exp(C @ b + f)
+    d = 2 * (np.where(Y > 0, Y * np.log(np.where(Y > 0, Y, 1) / mu), 0.0) - (Y - mu))
+    g = pd.Series(d).groupby(r.game.values)
+    ge = pd.Series(np.where(est, d, 0.0)).groupby(r.game.values)
+    return dict(S=S, frac=frac, variant=variant, l_pair=l_pair if variant == "pairs" else None,
+                deviance=float(d.sum()), dev_established=float(d[est].sum()), share_established=float(e[est].sum() / e.sum()),
+                dev_by_game=g.sum(), dev_est_by_game=ge.sum(), mu_u=mu_out, rows=len(r))

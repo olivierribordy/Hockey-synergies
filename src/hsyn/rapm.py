@@ -198,7 +198,35 @@ def penalty_prior(Q, nC, D, A, r, lam0, lam1):
                     [None, Xd.T, None, None, Cd]]).tocsr()
 
 
-def fit_ll(years, n_iter=15, l0=None, l1=L1, upto=None, info=None, l1_cur=None, usage=None):
+def pair_design(r, pairs):
+    """Rows x pairs indicator: 1 when both players of a pair are among the row's attacking skaters."""
+    pid = {p: k for k, p in enumerate(pairs)}
+    I, J = [], []
+    for k, sk in enumerate(r.off.values):
+        u = sorted(int(i) for i in sk)
+        for a in range(len(u)):
+            for b in range(a + 1, len(u)):
+                j = pid.get((u[a], u[b]))
+                if j is not None:
+                    I.append(k)
+                    J.append(j)
+    return sp.csr_matrix((np.ones(len(I)), (I, J)), shape=(len(r), len(pairs)))
+
+
+def pair_hours_rows(r):
+    """Hours together (attacking side) of every skater pair in rows r: Series indexed by sorted ID pairs."""
+    from collections import defaultdict
+    co = defaultdict(float)
+    for sk, d in zip(r.off.values, r.dur.values):
+        u = sorted(int(i) for i in sk)
+        for a in range(len(u)):
+            for b in range(a + 1, len(u)):
+                co[(u[a], u[b])] += d
+    return pd.Series(co, dtype=float) / 3600
+
+
+def fit_ll(years, n_iter=15, l0=None, l1=L1, upto=None, info=None, l1_cur=None, usage=None, pair_min_h=None,
+           l_pair=None):
     """Log-link RAPM (penalized quasi-Poisson IRLS, penalty (mu0/3600) * P_add, carryover context).
 
     Effects are on the log scale: rate = mu0 exp(sum o_i - sum d_j + context). Returns DataFrame(key, off, dfn).
@@ -208,6 +236,9 @@ def fit_ll(years, n_iter=15, l0=None, l1=L1, upto=None, info=None, l1_cur=None, 
     l1_cur: smoothing of the transition into the last season (scaled_transitions); None = l1.
     usage: the prior level also depends on usage (usage_covariate): beta ~ m r + g u; attrs "prior" gets g_off, g_dfn.
     None = config.USAGE_PRIOR. Only with info.
+    pair_min_h, l_pair: unstructured chemistry, one constant effect gamma_ab per attacking pair with at least
+    pair_min_h hours together in the fitted rows, ridge penalty l_pair (same units as l0); attrs "pairs" holds
+    gamma as a Series indexed by sorted ID pairs.
     """
     if usage is None:
         from .config import USAGE_PRIOR as usage
@@ -226,10 +257,17 @@ def fit_ll(years, n_iter=15, l0=None, l1=L1, upto=None, info=None, l1_cur=None, 
     else:
         A = None
     D, A = scaled_transitions(keys, diff_matrix(keys), A, l1, l1_cur)
+    pairs = []
+    if pair_min_h is not None:
+        ph = pair_hours_rows(r)
+        pairs = list(ph.index[ph >= pair_min_h])
+        X = sp.hstack([X, pair_design(r, pairs)]).tocsr()
     beta = np.zeros(X.shape[1])
     beta[ic] = np.log(Y.sum() / e.sum())
     mu0 = np.exp(beta[ic]) / 3600
     Pl = mu0 * (penalty(Q, nC, D, l0, l1) if info is None else penalty_prior(Q, nC, D, A, rk, l0, l1))
+    if pairs:
+        Pl = sp.block_diag([Pl, mu0 * l_pair * sp.identity(len(pairs))]).tocsr()
     for _ in range(n_iter):
         eta = X @ beta
         mu = e * np.exp(eta)
@@ -239,8 +277,11 @@ def fit_ll(years, n_iter=15, l0=None, l1=L1, upto=None, info=None, l1_cur=None, 
         if done:
             break
     out = pd.DataFrame(dict(key=keys, off=beta[:Q], dfn=beta[Q:2 * Q]))
+    nb = len(beta) - len(pairs)
     if info is not None:
-        out.attrs["prior"] = _prior_attrs(beta[2 * Q + nC:], A.shape[1], p)
+        out.attrs["prior"] = _prior_attrs(beta[2 * Q + nC:nb], A.shape[1], p)
+    if pairs:
+        out.attrs["pairs"] = pd.Series(beta[nb:], index=pd.MultiIndex.from_tuples(pairs))
     return out
 
 
