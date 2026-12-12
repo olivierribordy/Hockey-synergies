@@ -283,6 +283,46 @@ Pair synergy $s_{ij}=u_i^\top u_j$ (FM, 2010+ model) among forward pairs with at
 
 Without the norms, the sum of ratings looked significant ($+0.0147\pm0.0044$): mostly a norm effect (stars have more ice time, so less shrunk vectors). The robust result: **pairs that last have aligned styles**, net of talent and norms. Coaches keep combinations the model sees as complementary; causality is open (an unmodelled line effect would be absorbed the same way). Known pairs net of talent and longevity: Matthews–Marner 94th percentile; Bergeron–Marchand, McDavid–Draisaitl, Kucherov–Point at or below expectation. Pairs that are almost never apart (the Sedins: cos 0.96, short vectors) have non-identifiable synergy, not zero synergy.
 
+## Chemistry out of sample (Dec. 11, 2026)
+
+Synergy $s_{ij}$ from the fit at origin $S$ (seasons $<S$ only), season $S$ outcomes, 9 seasons.
+
+**Coaches' choices** (forward pairs of the same team in $S$, both with 20+ GP; $\log(1+\text{hours together in }S)$ on standardized $s$ or cosine, controls: both players' TOI, vector norms, hours together in $S-1$ and before, team-season fixed effects; clustered by team-season):
+
+| Pairs | $s$ | cosine |
+|---|---|---|
+| All (24,695) | $+0.029\pm0.005$ | $+0.023\pm0.004$ |
+| Never together before $S$ (9,699) | $-0.009\pm0.010$ | $-0.013\pm0.007$ |
+
+**Performance** (Poisson regression of every 5v5 stint's xG in $S$ on the predicted synergy of the attacking pairs, forecast ratings as offset, context and season effects, clustered by game; $\beta=1$: the predicted synergy materializes):
+
+| Attacking pairs | $\beta$ |
+|---|---|
+| Forward pairs, 5+ h together before $S$ | $1.48\pm0.28$ |
+| Forward pairs, under 5 h | $0.34\pm0.75$ |
+| Forward pairs never together | $-0.89\pm0.73$ |
+| Pairs with a defenceman | $0.32\pm0.16$ |
+
+Chemistry is a persistent pair effect: measurable and predictable for established pairs, not predictable for new ones from style vectors learned with other partners. Whether new pairs have (unpredictable) synergy, and whether synergy builds with time together, remain open.
+
+**Gating rule** (`config.SYNERGY_GATE`: deployment synergy only for pairs already observed together). Preseason screening, paired against no gate: $\Delta$MSE $+0.30\pm0.12$ (gate slightly worse; the predictions move by 0.10 point per team). Not adopted.
+
+## Season-only ratings and award races (Dec. 11, 2026)
+
+`workflow.season_model(S, ..., l0)`: every component fitted on season $S$ alone. The dynamic model's $\lambda_0=10^4$ under-shrinks a single season (prior sd about 0.4 in log rate); within-season split-half CV (`evaluate.season_l0_cv`, fit on even games, deviance of the odd ones and vice versa):
+
+| Prior | 2025-26 | 2026-27 (30 games) |
+|---|---|---|
+| Ridge with the season's rookie / usage prior | **22353.9** ($\lambda_0=3\cdot10^4$) | **7655.4** ($\lambda_0=10^5$) |
+| Ridge, no prior | 22363.7 | 7663.9 |
+| Laplace (L1, `rapm.fit_ll_l1`), no prior | 22386.2 | 7672.7 |
+
+The Gaussian ridge beats the Laplace prior (Gramacy et al.'s choice for goals) with xG: talent effects are dense, not sparse. `value.award_boards`: Hart / Norris / Selke / Vezina, and the Calder with the NHL eligibility rule ranked by value above the average rookie (the season's rookie prior: $-0.21$ goals per 60 min at 5v5 against the average player). On Dec. 11, 2026 the top rookies agree with Luszczyszyn's (Fowler, Cole Hutson; Connelly, Hagens, Vilmanis in both top tens); the differences are defensive (T.J. Hughes, Stenberg) and finishing (Kantserov).
+
+## The Larkin trade (Nov. 22, 2026)
+
+In-season fit up to Nov. 22, coach-mode redeployment, simulation of the rest of the season. Montreal: $+0.138$ GD/game (power play $+0.091$, 5v5 $+0.036$, penalties $-0.021$), $+2.4$ expected points, playoff odds 67% → 77%. Luszczyszyn (Net Rating, Larkin $+10.0$ for Dach $-7.2$): $+0.21$ GD/game, $+3.5$ points, 76% → 86%. Same playoff gain; our gain is smaller and mostly on the power play, because Larkin slots on the second line at 5v5. Montembeault (Detroit's fourth goalie) and Larkin's departure (already out of Detroit's lineup) change nothing.
+
 ## Final model (fitted Dec. 2, 2026, seasons 2021-22 to 2026-27, with the usage prior)
 
 Estimates:
