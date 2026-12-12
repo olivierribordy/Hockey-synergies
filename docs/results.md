@@ -303,9 +303,37 @@ Synergy $s_{ij}$ from the fit at origin $S$ (seasons $<S$ only), season $S$ outc
 | Forward pairs never together | $-0.89\pm0.73$ |
 | Pairs with a defenceman | $0.32\pm0.16$ |
 
-Chemistry is a persistent pair effect: measurable and predictable for established pairs, not predictable for new ones from style vectors learned with other partners. Whether new pairs have (unpredictable) synergy, and whether synergy builds with time together, remain open.
+**Do new pairs have synergy?** Split-half correlation of each forward pair's excess (log xG together, minus each player's excess away from the other; ratings forecast from earlier seasons), even vs odd games of season $S$, 9 seasons:
 
-**Gating rule** (`config.SYNERGY_GATE`: deployment synergy only for pairs already observed together). Preseason screening, paired against no gate: $\Delta$MSE $+0.30\pm0.12$ (gate slightly worse; the predictions move by 0.10 point per team). Not adopted.
+| Pairs | $n$ | Correlation |
+|---|---|---|
+| New (0 h before $S$) | 5,345 | $+0.087\pm0.014$ |
+| Some history (< 5 h) | 4,584 | $+0.157\pm0.015$ |
+| Established (5+ h) | 2,561 | $+0.259\pm0.020$ |
+
+New pairs have real synergy from their first season; it is just not predictable from style vectors. (Correlations rise with history partly because longer-running pairs are measured more precisely.)
+
+**Does synergy build with time together?** 1,360 forward pairs lasting three consecutive seasons (excess against the final model's ratings, without synergy): mean excess +4.1%, +6.4%, +4.7% in seasons 1–3; within the same pairs, season 2 minus season 1 $+0.002\pm0.008$, season 3 minus season 1 $-0.010\pm0.008$. No build-up: pairs that last already had a large excess in their first season, so coaches select chemistry rather than pairs learning it.
+
+**Which form of the chemistry term forecasts best?** `evaluate.chem_heldout`: fit on 2010 to mid-season $S$, quasi-Poisson deviance of the rest of $S$ (2024 and 2025), paired by game against no chemistry (positive = better):
+
+| Chemistry term | Gain | SE |
+|---|---|---|
+| Factorization machine, 4 style vectors (the model's term) | +0.44 | 0.6 |
+| Rank 1 (one "amplifier" parameter per player) | +0.17 | 0.5 |
+| Independent pair effects (5+ h), ridge $10^5$ | +0.72 | 1.8 |
+| Independent pair effects, ridge $3\cdot10^4$ | −9.4 | 3.5 |
+| Independent pair effects, ridge $10^4$ | −33.4 | 5.4 |
+
+No form improves the in-season forecast; free pair effects overfit unless shrunk almost to zero. The earlier rolling-origin harness (whole held-out seasons, player-level xG) found a small significant gain from the factorization machine; on this test the gain is within noise. Chemistry is real (spectral test, materialization for established pairs, split-half correlation) but too small to matter for forecasts. The model keeps the factorization machine (validated pipeline, no cost); its leaderboard is face-valid (top: Crosby with Guentzel, Kunitz and Rakell; Kreider–Zibanejad; McDavid–Nugent-Hopkins; Matthews–Marner; bottom: Panarin–Zibanejad, Kassian–McDavid, Malkin–Kessel), with a few stars recurring (Crosby, McDavid, Kreider).
+
+**Public traits** (`traits`): forward profiles from the three previous seasons (handedness, centre, 5v5 shot distance and shares of slap shots, tips, backhands, rebounds and rush shots, primary-assist share, shots per 60), interaction $s_{ij}=x_i^\top Wx_j$ fitted on those seasons with the ratings as offset, materialization tested on season $S$ as above. Pooled over 9 origins: new pairs $\beta=0.24\pm0.31$, some history $-0.19\pm0.31$, established $0.23\pm0.29$ ($\beta=1$ rejected in every class; 95% upper bound for new pairs 0.84). In-sample, `shots60*shots60` ($z\approx4$, overstated by overlapping training windows) is the only notable interaction; the shooter–playmaker term is not significant.
+
+**Pairs coaches form** (forward pairs of the same team with 20+ GP each; formed = 5+ h together in $S$; types from the profiles): shooter–shooter formed 1.50 times as often as the average possible pair, playmaker–shooter 1.17, playmaker–playmaker 0.56. The range exists, so the null is not an equilibrium artefact; but these simple types track role and talent (high shot volume = top six; high assist share with few shots = depth), so the shooter–playmaker cliché is neither refuted nor supported.
+
+**Summary.** Pair chemistry is real, appears from a pair's first games together and persists, but could not be anticipated: neither the styles players show with other partners nor their public traits predict it. Once a pair has played together, its chemistry can be estimated from that shared history; coaches detect it and keep those pairs. It is too small to improve forecasts.
+
+**Gating rule** (`config.SYNERGY_GATE`: deployment synergy only for pairs already observed together). Preseason screening, paired against no gate: $\Delta$MSE $+0.30\pm0.12$ (gate slightly worse; predictions move by 0.10 point per team). Trades (817 team-events): identical to the third decimal. Not adopted.
 
 ## Season-only ratings and award races (Dec. 11, 2026)
 
