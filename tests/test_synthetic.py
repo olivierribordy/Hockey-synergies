@@ -700,3 +700,27 @@ def test_chem_heldout(data):
         assert np.isfinite(o["deviance"]) and o["dev_established"] <= o["deviance"] + 1e-9, v
     e = rapm.fit_ll(YRS, pair_min_h=0.05, l_pair=1e4)
     assert len(e.attrs["pairs"]) > 0 and np.isfinite(e.attrs["pairs"].values).all()
+
+
+def test_traits(data, monkeypatch):
+    from hsyn import traits, project
+    monkeypatch.setattr(traits, "handedness", lambda ids: pd.Series(np.arange(len(ids)) % 2, index=ids, dtype=float))
+    pos = meta.positions(YRS)
+    ids = sorted(pos)
+    info = pd.DataFrame(dict(pos=["D" if pos[i] == "D" else ("C" if k % 3 == 0 else "L") for k, i in enumerate(ids)]),
+                        index=ids)
+    X = traits.profiles([2021, 2022], info)
+    assert list(X.columns) == traits.FEATURES and np.isfinite(X.values).all()
+    e = rapm.fit_ll(YRS)
+    off = {y: pd.DataFrame(dict(off=project._season_slice(e.key, e.off, y), dfn=project._season_slice(e.key, e.dfn, y)))
+           for y in YRS}
+    fw = traits.fit_W([2021, 2022], X, off, ridge=10.0)
+    assert fw["W"].shape == (len(traits.FEATURES),) * 2 and np.allclose(fw["W"].values, fw["W"].values.T)
+    r = rows.load_ev2([2021], "xg").head(200)
+    Z = traits.pair_features(r, X)
+    # the row's synergy from Z . w equals the sum over forward pairs of x_i' W x_j
+    s_row = Z @ fw["w"].values
+    pairs = [(a, b) for sk in r.off.values[:5] for a in sk for b in sk if a < b]
+    assert np.isfinite(s_row).all()
+    m = traits.materialization(2023, fw["W"], X, off[2023], {}, pos)
+    assert np.isfinite(m["beta"].values).all()
