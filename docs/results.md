@@ -268,7 +268,18 @@ Fixes, both without fitted parameters:
 
 **Trades keep team anchoring.** In-season, the last game is the current state and the before reconstruction is good. League anchoring there adds each team's own structural gap (sd of predicted changes 0.052 → 0.091) and lowers the slope (0.72 ± 0.23 → 0.48 ± 0.13). `trade.ANCHOR = "team"` stays the default.
 
-**Trades on 2010+ data** (817 team-events, 2015–2025, team anchoring): slope $0.72\pm0.23$; 2015–19 $0.15\pm0.40$, 2021–25 $1.13\pm0.26$. The era gap ($0.99\pm0.48$, split chosen after inspection) is not explained by arena bias or by the deployment fixes; treated as chance unless it recurs.
+**Trades on 2010+ data** (750 team-events with 5+ games after the move, 2015–2025, team anchoring): slope $0.72\pm0.23$; 2015–19 $0.15\pm0.40$, 2021–25 $1.13\pm0.26$. The era gap ($0.99\pm0.48$, split chosen after inspection) is not explained by arena bias or by the deployment fixes; treated as chance unless it recurs.
+
+**Public additive baselines** (same 750 team-events; predicted change = sum over arrivals minus sum over departures of each player's previous-season value, players with fewer than 10 games = 0). Points: goals + primary assists per game, scale fitted leave-one-season-out. xG plus-minus: on-ice 5v5 xG differential per game / 5 (goals per game, no fit).
+
+| Prediction | Slope | Corr. | $\Delta$MSE vs no change |
+| --- | --- | --- | --- |
+| Model (coach, team anchoring) | $0.72\pm0.23$ | 0.110 | $-0.0012\pm0.0013$ |
+| Model, scale fitted LOSO | $0.89\pm0.34$ | 0.095 | $-0.0010\pm0.0009$ |
+| Points, scale fitted LOSO | $0.83\pm0.43$ | 0.073 | $-0.0006\pm0.0008$ |
+| xG plus-minus / 5 | $0.67\pm0.56$ | 0.043 | $-0.0002\pm0.0005$ |
+
+Paired $\Delta$MSE, model minus baseline: vs xG plus-minus $-0.0011\pm0.0013$ (calibrated: $-0.0012\pm0.0009$); vs points (calibrated) $-0.0005\pm0.0011$. The model is the only predictor whose signal is detected (slope about $3\sigma$ from 0) and ranks first on every metric, but no paired difference is significant: one trade moves a team by a few hundredths of a goal per game against a residual of about 0.3 over 30 games.
 
 ## Chemistry and coaches' choices (Dec. 10, 2026)
 
@@ -335,7 +346,7 @@ No form improves the in-season forecast; free pair effects overfit unless shrunk
 
 **Summary.** Pair chemistry is real, appears from a pair's first games together and persists, but could not be anticipated: neither the styles players show with other partners nor their public traits predict it. Once a pair has played together, its chemistry can be estimated from that shared history; coaches detect it and keep those pairs. It is too small to improve forecasts.
 
-**Gating rule** (`config.SYNERGY_GATE`: deployment synergy only for pairs already observed together). Preseason screening, paired against no gate: $\Delta$MSE $+0.30\pm0.12$ (gate slightly worse; predictions move by 0.10 point per team). Trades (817 team-events): identical to the third decimal. Not adopted.
+**Gating rule** (`config.SYNERGY_GATE`: deployment synergy only for pairs already observed together). Preseason screening, paired against no gate: $\Delta$MSE $+0.30\pm0.12$ (gate slightly worse; predictions move by 0.10 point per team). Trades (750 team-events): identical to the third decimal. Not adopted.
 
 ## Season-only ratings and award races (Dec. 11, 2026)
 
