@@ -92,9 +92,10 @@ def _api_key():
     return k
 
 
-def fetch_lines(snapshot="morning", regions="ca"):
+def fetch_lines(snapshot="morning", regions="ca", peek=False):
     """Moneylines of today's NHL games not started yet, every book The Odds API returns, appended to odds.csv
-    (book name + '_close' for the evening snapshot). One call, about one credit per region."""
+    (book name + '_close' for the evening snapshot). One call, about one credit per region.
+    peek=True: return every upcoming game and book the API lists (any date), write nothing."""
     import requests
     r = requests.get("https://api.the-odds-api.com/v4/sports/icehockey_nhl/odds",
                      params=dict(apiKey=_api_key(), regions=regions, markets="h2h", oddsFormat="decimal"), timeout=30)
@@ -102,9 +103,14 @@ def fetch_lines(snapshot="morning", regions="ca"):
     print("credits used / remaining:", r.headers.get("x-requests-used"), "/", r.headers.get("x-requests-remaining"))
     now = pd.Timestamp.now(tz="America/Toronto")
     today = now.strftime("%Y-%m-%d")
-    by_book = {}
+    by_book, seen = {}, []
     for ev in r.json():
         start = pd.Timestamp(ev["commence_time"]).tz_convert("America/Toronto")
+        if peek:
+            for bk in ev.get("bookmakers", []):
+                seen.append(dict(start=start.strftime("%Y-%m-%d %H:%M"), home=ev["home_team"], away=ev["away_team"],
+                                 book=bk["title"]))
+            continue
         if start.strftime("%Y-%m-%d") != today or start <= now:
             continue
         h, a = _abbr(ev["home_team"]), _abbr(ev["away_team"])
@@ -119,6 +125,8 @@ def fetch_lines(snapshot="morning", regions="ca"):
                 if h in pr and a in pr:
                     name = bk["title"] + ("_close" if snapshot == "close" else "")
                     by_book.setdefault(name, []).append((h, a, pr[h], pr[a]))
+    if peek:
+        return pd.DataFrame(seen)
     out = []
     for name, lines in sorted(by_book.items()):
         try:
