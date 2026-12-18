@@ -92,7 +92,7 @@ def _api_key():
     return k
 
 
-def fetch_lines(snapshot="morning", regions="us"):
+def fetch_lines(snapshot="morning", regions="ca"):
     """Moneylines of today's NHL games not started yet, every book The Odds API returns, appended to odds.csv
     (book name + '_close' for the evening snapshot). One call, about one credit per region."""
     import requests
