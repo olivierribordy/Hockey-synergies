@@ -8,7 +8,8 @@ Protocol, fixed before the first prediction:
     folder (one row per game, with the time it was made). Ratings are refitted weekly on the season's games so far
     (`refit_every` days); lineups come from each team's last game (coach mode).
   * Scoring, at the end of the regular season: market probabilities with the margin removed proportionally, per
-    book; the primary market is the consensus, the mean of the books' margin-free probabilities on each game;
+    book; the primary market is the consensus, the mean of the morning books' margin-free probabilities on each game
+    (evening snapshots, books named '..._close', are scored separately);
     log-loss of market, model and their paired difference; and the blend test, a logistic regression of the
     home-win outcome on logit(market) and logit(model): a positive model coefficient means the model holds
     information the market does not price.
@@ -62,6 +63,69 @@ def add_lines(lines, book, date=None, taken_at=None):
     pd.concat([old, new], ignore_index=True).to_csv(f, index=False)
     print(f"{len(new)} games added to {f}")
     return new
+
+
+TEAMS = {"anaheimducks": "ANA", "bostonbruins": "BOS", "buffalosabres": "BUF", "calgaryflames": "CGY",
+         "carolinahurricanes": "CAR", "chicagoblackhawks": "CHI", "coloradoavalanche": "COL",
+         "columbusbluejackets": "CBJ", "dallasstars": "DAL", "detroitredwings": "DET", "edmontonoilers": "EDM",
+         "floridapanthers": "FLA", "losangeleskings": "LAK", "minnesotawild": "MIN", "montrealcanadiens": "MTL",
+         "nashvillepredators": "NSH", "newjerseydevils": "NJD", "newyorkislanders": "NYI", "newyorkrangers": "NYR",
+         "ottawasenators": "OTT", "philadelphiaflyers": "PHI", "pittsburghpenguins": "PIT", "sanjosesharks": "SJS",
+         "seattlekraken": "SEA", "stlouisblues": "STL", "tampabaylightning": "TBL", "torontomapleleafs": "TOR",
+         "utahmammoth": "UTA", "utahhockeyclub": "UTA", "vancouvercanucks": "VAN", "vegasgoldenknights": "VGK",
+         "washingtoncapitals": "WSH", "winnipegjets": "WPG"}
+KEY_FILE = os.path.expanduser("~/.config/hsyn/odds_api_key")
+
+
+def _abbr(name):
+    import unicodedata
+    s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    return TEAMS.get("".join(ch for ch in s if ch.isalpha()))
+
+
+def _api_key():
+    k = os.environ.get("ODDS_API_KEY")
+    if not k and os.path.exists(KEY_FILE):
+        k = open(KEY_FILE).read().strip()
+    if not k:
+        raise RuntimeError(f"no API key: set ODDS_API_KEY or write it to {KEY_FILE}")
+    return k
+
+
+def fetch_lines(snapshot="morning", regions="us"):
+    """Moneylines of today's NHL games not started yet, every book The Odds API returns, appended to odds.csv
+    (book name + '_close' for the evening snapshot). One call, about one credit per region."""
+    import requests
+    r = requests.get("https://api.the-odds-api.com/v4/sports/icehockey_nhl/odds",
+                     params=dict(apiKey=_api_key(), regions=regions, markets="h2h", oddsFormat="decimal"), timeout=30)
+    r.raise_for_status()
+    print("credits used / remaining:", r.headers.get("x-requests-used"), "/", r.headers.get("x-requests-remaining"))
+    now = pd.Timestamp.now(tz="America/Toronto")
+    today = now.strftime("%Y-%m-%d")
+    by_book = {}
+    for ev in r.json():
+        start = pd.Timestamp(ev["commence_time"]).tz_convert("America/Toronto")
+        if start.strftime("%Y-%m-%d") != today or start <= now:
+            continue
+        h, a = _abbr(ev["home_team"]), _abbr(ev["away_team"])
+        if h is None or a is None:
+            print("unknown team name:", ev["home_team"], "/", ev["away_team"])
+            continue
+        for bk in ev.get("bookmakers", []):
+            for mk in bk.get("markets", []):
+                if mk["key"] != "h2h":
+                    continue
+                pr = {_abbr(o["name"]): o["price"] for o in mk["outcomes"]}
+                if h in pr and a in pr:
+                    name = bk["title"] + ("_close" if snapshot == "close" else "")
+                    by_book.setdefault(name, []).append((h, a, pr[h], pr[a]))
+    out = []
+    for name, lines in sorted(by_book.items()):
+        try:
+            out.append(add_lines(lines, name, date=today, taken_at=now.strftime("%H:%M")))
+        except ValueError as err:
+            print(f"{name}: {err}")
+    return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=ODDS_COLS)
 
 
 def predict_day(date=None, s=None, pos=None, info=None, refit_every=7, chemistry=True):
@@ -126,7 +190,7 @@ def score(min_date=None, book=None):
 
     books = {bk: g.rename(columns={"p": "p_market"})[["date", "home", "away", "p_market", "margin"]]
              for bk, g in od.groupby("book")}
-    cons = (od.groupby(["date", "home", "away"]).agg(p_market=("p", "mean"), margin=("margin", "mean"))
+    cons = (od[~od.book.str.endswith("_close")].groupby(["date", "home", "away"]).agg(p_market=("p", "mean"), margin=("margin", "mean"))
             .reset_index())
     per_book = pd.DataFrame({bk: evaluate(m)[0] for bk, m in books.items()}).T
     res, df = evaluate(books[book] if book else cons)
