@@ -36,6 +36,32 @@ def implied(odds):
     return np.where(np.abs(o) >= 100, np.where(o > 0, 1 + o / 100, 1 + 100 / np.abs(o)), o)
 
 
+ODDS_COLS = ["date", "home", "away", "odds_home", "odds_away", "book", "taken_at"]
+
+
+def add_lines(lines, book, date=None, taken_at=None):
+    """Append the day's lines to odds.csv (created if missing). lines: list of (home, away, odds_home, odds_away),
+    NHL abbreviations, American or decimal odds. date and taken_at default to now."""
+    now = dt.datetime.now()
+    date = pd.Timestamp(date or now.date()).strftime("%Y-%m-%d")
+    new = pd.DataFrame([(date, h.upper(), a.upper(), oh, oa, book, taken_at or now.strftime("%H:%M"))
+                        for h, a, oh, oa in lines], columns=ODDS_COLS)
+    sch = schedule(S_CUR)
+    known = set(zip(sch.date, sch.home, sch.away))
+    bad = [(h, a) for d, h, a in zip(new.date, new.home, new.away) if (d, h, a) not in known]
+    if bad:
+        raise ValueError(f"not on the schedule for {date} as (home, away): {bad}")
+    f = _path("odds.csv")
+    old = pd.read_csv(f) if os.path.exists(f) else pd.DataFrame(columns=ODDS_COLS)
+    dup = old.merge(new[["date", "home", "away"]], on=["date", "home", "away"])
+    if len(dup):
+        print("already recorded (kept the first lines):", list(zip(dup.home, dup.away)))
+        new = new[~new.set_index(["date", "home", "away"]).index.isin(dup.set_index(["date", "home", "away"]).index)]
+    pd.concat([old, new], ignore_index=True).to_csv(f, index=False)
+    print(f"{len(new)} games added to {f}")
+    return new
+
+
 def predict_day(date=None, s=None, pos=None, info=None, refit_every=7, chemistry=True):
     """Home-win probabilities (overtime included) of the games of `date` (default: today); appended to
     predictions.csv. Ratings use the season's games up to the last Monday-aligned refit date before `date`."""
