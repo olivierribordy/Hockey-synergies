@@ -2,7 +2,7 @@
 
 Protocol, fixed before the first prediction:
   * Lines: one or more sportsbooks (the same ones every day), two-way moneyline (overtime and shootout included),
-    copied once per game day at a fixed time; they go into odds.csv in the data folder (columns date, home, away, odds_home, odds_away, book, taken_at;
+    copied once per game day at 11:00 (Toronto time), before any game starts; they go into odds.csv in the data folder (columns date, home, away, odds_home, odds_away, book, taken_at;
     odds in American or decimal format).
   * Predictions: `predict_day` is run the same day, before the first game; it appends to predictions.csv in the data
     folder (one row per game, with the time it was made). Ratings are refitted weekly on the season's games so far
