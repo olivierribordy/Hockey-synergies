@@ -368,6 +368,7 @@ def backtest_v2(S, s, L_FIN=L_FIN, L_PP=L_PP, pos=None, L_FIN_G=L_FIN_G_FX):
     out = pd.DataFrame(index=sc.index)
     for k, l in lam.items():
         out[k] = p_home_win(l[1], l[0])
+    out["lam_home"], out["lam_away"] = lam["v2"][1], lam["v2"][0]
     out["y"], out["season"] = (sc.hs > sc.as_).astype(int).values, S
     print(f"origin {S}: {len(out)} games, kappa_o={k_o:.2f}, kappa_d={k_d:.2f}, "
           f"PP {base_pp:.2f} xG/60 x {T_PP:.1f} min, ({time.time() - t0:.0f}s)")

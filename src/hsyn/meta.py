@@ -53,6 +53,11 @@ def game_teams(years):
     return out
 
 
+def last_period(y):
+    """How each game of season y ended: Series game -> 'REG', 'OT' or 'SO' (gameOutcome.lastPeriodType)."""
+    return pd.Series({g: (j.get("gameOutcome") or {}).get("lastPeriodType") for g, j in iter_pbp(y)}, dtype=object)
+
+
 def season_scores(y):
     """Final scores of the cached games of season y (shootout winner included): columns home, away, hs, as_."""
     rows = [dict(game=g, home=j["homeTeam"]["abbrev"], away=j["awayTeam"]["abbrev"],
