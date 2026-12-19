@@ -176,16 +176,26 @@ def predict_day(date=None, s=None, pos=None, info=None, refit_every=7, chemistry
     return out
 
 
-def compare(date=None, book=None):
+def compare(date=None, book=None, latest=True):
     """Market vs model, game by game, for `date` (default: today): win probabilities in %, margin removed.
-    book=None: consensus of the morning books; else one book (e.g. 'Mise-o-jeu (CA - QC)')."""
+    book=None: consensus of the books, each at its latest snapshot for the game (evening if taken, else morning;
+    latest=False: morning only, as in the scored test). book='...': that book or snapshot only
+    (e.g. 'Mise-o-jeu (CA - QC)' or 'Mise-o-jeu (CA - QC)_close'). Descriptive: score() always uses the morning."""
     date = pd.Timestamp(date or dt.date.today()).strftime("%Y-%m-%d")
     pr = pd.read_csv(_path("predictions.csv"))
     pr = pr[pr.date == date].copy()
     pr["p_model"] = p_home_win_ot(pr.lam_home, pr.lam_away)
     od = pd.read_csv(_path("odds.csv"))
     od = od[od.date == date]
-    od = od[od.book == book] if book else od[~od.book.str.endswith("_close")]   # '_close': evening snapshots
+    if book:
+        od = od[od.book == book]
+    else:
+        od = od.assign(late=od.book.str.endswith("_close"), base=od.book.str.replace("_close$", "", regex=True))
+        if latest:      # per (game, book): the evening snapshot when there is one
+            od = od.sort_values("late").groupby(["home", "away", "base"], as_index=False).last()
+        else:
+            od = od[~od.late]
+    snaps = "evening" if book and book.endswith("_close") else ("latest" if latest and not book else "morning")
     od["dh"], od["da"] = implied(od.odds_home), implied(od.odds_away)
     od["p"] = (1 / od.dh) / (1 / od.dh + 1 / od.da)
     m = od.groupby(["home", "away"]).agg(p_market=("p", "mean"), p_min=("p", "min"), p_max=("p", "max"),
@@ -197,6 +207,7 @@ def compare(date=None, book=None):
                         "books range": [f"{100 * a:.0f}-{100 * b:.0f}" for a, b in zip(df.p_min, df.p_max)],
                         "books": df.books,
                         "goals exp. (home-away)": [f"{h:.2f}-{a:.2f}" for h, a in zip(df.lam_home, df.lam_away)]})
+    print(f"{date}: market = {book or 'consensus'} ({snaps} lines)")
     return out.reindex(out["model - market"].abs().sort_values(ascending=False).index).round(1).reset_index(drop=True)
 
 
