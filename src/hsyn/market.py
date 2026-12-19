@@ -200,9 +200,14 @@ def predict_with_starters(date, s=None, pos=None, info=None, refit_every=1, chem
     import copy
     from .evaluate import starters
     date = pd.Timestamp(date).strftime("%Y-%m-%d")
+    stt = starters(S_CUR)
+    sch0 = schedule(S_CUR, refresh=True)
+    day = sch0.index[sch0.date == date]
+    if not (day.isin(stt[1].index) & day.isin(stt[0].index)).any():     # check before the (long) model fit
+        print(f"no finished games with starters on {date} (data refreshed?)")
+        return pd.DataFrame()
     model, sch, upto = _model_for(date, s, pos, info, refit_every, chemistry)
     games = sch[sch.date == date]
-    stt = starters(S_CUR)
     gam, cen = model.inp["gam"], model._cen["G"]
     rows_ = []
     for g, h, a in zip(games.index, games.home, games.away):
