@@ -7,6 +7,8 @@ Protocol, fixed before the first prediction:
   * Predictions: `predict_day` is run the same day, before the first game; it appends to predictions.csv in the data
     folder (one row per game, with the time it was made). Ratings are refitted weekly on the season's games so far
     (`refit_every` days); lineups come from each team's last game (coach mode).
+  * Overtime and shootout: won in proportion to the teams' scoring rates (rule fixed on Dec. 18, before any game
+    was scored; p_model is recomputed from lam_home / lam_away at scoring, so the first day follows it too).
   * Scoring, at the end of the regular season: market probabilities with the margin removed proportionally, per
     book; the primary market is the consensus, the mean of the morning books' margin-free probabilities on each game
     (evening snapshots, books named '..._close', are scored separately);
@@ -21,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from . import cache, config
-from .evaluate import p_home_win
+from scipy.stats import skellam
 from .meta import season_scores
 from .project import TeamModel, inputs_inseason, schedule
 
@@ -136,6 +138,13 @@ def fetch_lines(snapshot="morning", regions="ca", peek=False):
     return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=ODDS_COLS)
 
 
+def p_home_win_ot(lh, la):
+    """Home-win probability with overtime and shootout: regulation win + P(tie) * lh / (lh + la), i.e. the extra
+    period is won in proportion to the teams' scoring rates (as in project.simulate), not a coin flip."""
+    lh, la = np.asarray(lh, float), np.asarray(la, float)
+    return skellam.sf(0, lh, la) + skellam.pmf(0, lh, la) * lh / (lh + la)
+
+
 def predict_day(date=None, s=None, pos=None, info=None, refit_every=7, chemistry=True):
     """Home-win probabilities (overtime included) of the games of `date` (default: today); appended to
     predictions.csv. Ratings use the season's games up to the last Monday-aligned refit date before `date`."""
@@ -156,7 +165,7 @@ def predict_day(date=None, s=None, pos=None, info=None, refit_every=7, chemistry
     model = TeamModel(S_CUR, inp, played, s)
     lam = np.array([model.lam(h, a) for h, a in zip(today.home, today.away)])
     out = pd.DataFrame(dict(game=today.index, date=date, home=today.home.values, away=today.away.values,
-                            p_model=p_home_win(lam[:, 0], lam[:, 1]), lam_home=lam[:, 0], lam_away=lam[:, 1],
+                            p_model=p_home_win_ot(lam[:, 0], lam[:, 1]), lam_home=lam[:, 0], lam_away=lam[:, 1],
                             fit_upto=upto, made_at=dt.datetime.now().strftime("%Y-%m-%d %H:%M")))
     f = _path("predictions.csv")
     old = pd.read_csv(f) if os.path.exists(f) else pd.DataFrame(columns=out.columns)
@@ -172,6 +181,7 @@ def score(min_date=None, book=None):
     the consensus of all books. Returns (summary, per-game table, per-book table)."""
     import statsmodels.api as sm
     pr = pd.read_csv(_path("predictions.csv"))
+    pr["p_model"] = p_home_win_ot(pr.lam_home, pr.lam_away)     # same rule for every row, whenever predicted
     od = pd.read_csv(_path("odds.csv"))
     od["dh"], od["da"] = implied(od.odds_home), implied(od.odds_away)
     od["margin"] = 1 / od.dh + 1 / od.da - 1
