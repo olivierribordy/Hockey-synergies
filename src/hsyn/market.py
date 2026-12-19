@@ -5,7 +5,7 @@ Protocol, fixed before the first prediction:
     copied once per game day at 11:00 (Toronto time), before any game starts; they go into odds.csv in the data folder (columns date, home, away, odds_home, odds_away, book, taken_at;
     odds in American or decimal format).
   * Predictions: `predict_day` is run the same day, before the first game; it appends to predictions.csv in the data
-    folder (one row per game, with the time it was made). Ratings are refitted weekly on the season's games so far
+    folder (one row per game, with the time it was made). Ratings are refitted daily (from Dec. 19; weekly before) on the season's games so far
     (`refit_every` days); lineups come from each team's last game (coach mode).
   * Overtime and shootout: won in proportion to the teams' scoring rates (rule fixed on Dec. 18, before any game
     was scored; p_model is recomputed from lam_home / lam_away at scoring, so the first day follows it too).
@@ -147,7 +147,7 @@ def p_home_win_ot(lh, la):
     return skellam.sf(0, lh, la) + skellam.pmf(0, lh, la) * lh / (lh + la)
 
 
-def predict_day(date=None, s=None, pos=None, info=None, refit_every=7, chemistry=True):
+def predict_day(date=None, s=None, pos=None, info=None, refit_every=1, chemistry=True):
     """Home-win probabilities (overtime included) of the games of `date` (default: today); appended to
     predictions.csv. Ratings use the season's games up to the last Monday-aligned refit date before `date`."""
     date = pd.Timestamp(date or dt.date.today()).strftime("%Y-%m-%d")
