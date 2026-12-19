@@ -21,10 +21,14 @@ config.set_first_season(FIRST_SEASON)
 snap = sys.argv[1] if len(sys.argv) > 1 else "morning"
 print(f"===== {dt.datetime.now():%Y-%m-%d %H:%M} {snap}", flush=True)
 try:
-    market.fetch_lines(snapshot=snap)
+    market.fetch_lines(snapshot=snap)                     # lines first, so their time stamp is the scheduled one
     if snap == "morning":
-        F = workflow.final_model(list(range(FIRST_SEASON, LAST_SEASON + 1)), DATA_VERSION)
-        print(market.predict_day(s=F["s"], pos=F["pos"], info=F["info"]))
+        years = list(range(FIRST_SEASON, LAST_SEASON + 1))
+        F = workflow.final_model(years, DATA_VERSION)
+        s = market.refresh_current(years, DATA_VERSION)   # last night's games
+        print(market.predict_day(s=s, pos=F["pos"], info=F["info"]))
+        yday = (dt.date.today() - dt.timedelta(days=1)).isoformat()
+        print(market.predict_with_starters(yday, s=s, pos=F["pos"], info=F["info"]))
 except Exception:
     traceback.print_exc()
     sys.exit(1)

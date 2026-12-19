@@ -11,6 +11,10 @@ Protocol, fixed before the first prediction:
     was scored; p_model is recomputed from lam_home / lam_away at scoring, so the first day follows it too).
   * Secondary analysis (declared Dec. 18, before any game was scored): the same tests against each book's latest
     snapshot (evening lines when taken), score(latest=True).
+  * Data: the current season is refreshed every morning before predicting (refresh_current), from Dec. 19.
+  * Near-equal-information analysis (declared Dec. 18): after each game day, predict_with_starters recomputes that
+    morning's prediction with the actual starting goalies; scored against the evening lines,
+    score(latest=True, starters=True).
   * Scoring, at the end of the regular season: market probabilities with the margin removed proportionally, per
     book; the primary market is the consensus, the mean of the morning books' margin-free probabilities on each game
     (evening snapshots, books named '..._close', are scored separately);
@@ -147,24 +151,91 @@ def p_home_win_ot(lh, la):
     return skellam.sf(0, lh, la) + skellam.pmf(0, lh, la) * lh / (lh + la)
 
 
-def predict_day(date=None, s=None, pos=None, info=None, refit_every=1, chemistry=True):
-    """Home-win probabilities (overtime included) of the games of `date` (default: today); appended to
-    predictions.csv. Ratings use the season's games up to the last Monday-aligned refit date before `date`."""
-    date = pd.Timestamp(date or dt.date.today()).strftime("%Y-%m-%d")
+def refresh_current(years, data_version, S=None):
+    """Bring the current season's data up to date for the daily predictions: process every final game of S
+    (pipeline.run_season; raw files already downloaded are read from disk), then add xG to S's shots and stints with
+    the xG model frozen at `data_version` (fitted once on `years` and cached), and rebuild the shot table with goalies.
+    Earlier seasons and every model cached under `data_version` are untouched. Returns the new shot table."""
+    import statsmodels.api as sm  # noqa: F401  (unpickling the GLM)
+    from . import pipeline, xg
+    from .finishing import shots_with_goalies
+    S = S_CUR if S is None else S
+    sch = schedule(S, refresh=True)
+    done = sch.index[sch.state.isin(["OFF", "FINAL"])]
+    pipeline.run_season(S, n_games=int(done.max()) % 10_000)     # games after the last final one are not requested
+    m = cache.memo(f"xg_glm_{data_version}", lambda: xg.fit_xg(years, write=False)[0].remove_data())
+    x = xg.prep_xg(xg.load_shots([S]), seasons=years)
+    x = xg.seq_adjust(x.assign(p=m.predict(x)))
+    allx = pd.read_parquet(config.path("shots_x.parquet"))
+    allx = pd.concat([allx[allx.game // 1_000_000 != S], x[[c for c in allx.columns if c in x.columns]]],
+                     ignore_index=True)
+    allx.to_parquet(config.path("shots_x.parquet"))
+    agg = x.groupby(["game", "stint", "side"])[["p", "xg"]].sum().unstack("side", fill_value=0)
+    agg.columns = [f"{v}{sd}" for v, sd in agg.columns]
+    st = pd.read_parquet(config.path(f"stints_{S}.parquet")).merge(agg.reset_index(), on=["game", "stint"], how="left")
+    st[["pH", "pA", "xgH", "xgA"]] = st[["pH", "pA", "xgH", "xgA"]].fillna(0)
+    st.to_parquet(config.path(f"stints_x_{S}.parquet"))
+    print(f"season {S}: {st.game.nunique()} games, last {st.game.max()}")
+    return shots_with_goalies(years)
+
+
+def _model_for(date, s, pos, info, refit_every, chemistry):
+    """The TeamModel a prediction for `date` uses (ratings up to the refit date, games played before `date`)."""
     sch = schedule(S_CUR, refresh=True)
-    today = sch[sch.date == date]
-    if today.empty:
-        print(f"no games on {date}")
-        return pd.DataFrame()
     played = season_scores(S_CUR)
     played = played[played.index.isin(sch.index[sch.date < date])].sort_index()
     d0 = pd.Timestamp(date)
     refit = d0 - pd.Timedelta(days=(d0 - pd.Timestamp("2026-12-14")).days % refit_every)
-    upto_games = sch.index[(sch.date < refit.strftime("%Y-%m-%d")) & sch.index.isin(played.index)]
-    upto = int(upto_games.max())
+    upto = int(sch.index[(sch.date < refit.strftime("%Y-%m-%d")) & sch.index.isin(played.index)].max())
     inp = cache.memo(f"market_inp{config.prior_tag()}_{S_CUR}_{upto}_{int(chemistry)}",
                      lambda: inputs_inseason(S_CUR, s, upto, chemistry=chemistry, pos=pos, info=info))
-    model = TeamModel(S_CUR, inp, played, s)
+    return TeamModel(S_CUR, inp, played, s), sch, upto
+
+
+def predict_with_starters(date, s=None, pos=None, info=None, refit_every=1, chemistry=True):
+    """After the games of `date`: the same prediction as predict_day (ratings and lineups as of that morning), with
+    each team's ACTUAL starting goalie in place of the mixture over recent starts. Information available before
+    puck drop (starters are announced), so it is compared with the evening lines. Appended to
+    predictions_starters.csv."""
+    import copy
+    from .evaluate import starters
+    date = pd.Timestamp(date).strftime("%Y-%m-%d")
+    model, sch, upto = _model_for(date, s, pos, info, refit_every, chemistry)
+    games = sch[sch.date == date]
+    stt = starters(S_CUR)
+    gam, cen = model.inp["gam"], model._cen["G"]
+    rows_ = []
+    for g, h, a in zip(games.index, games.home, games.away):
+        if g not in stt[1].index or g not in stt[0].index:
+            continue
+        m = copy.copy(model)
+        m.G = model.G.copy()
+        gh, ga = int(stt[1][g]), int(stt[0][g])
+        m.G[h], m.G[a] = np.exp(-gam.get(gh, 0.0)) / cen, np.exp(-gam.get(ga, 0.0)) / cen
+        lh, la = m.lam(h, a)
+        rows_.append(dict(game=g, date=date, home=h, away=a, goalie_home=gh, goalie_away=ga,
+                          lam_home=lh, lam_away=la, p_model=float(p_home_win_ot(lh, la)), fit_upto=upto,
+                          made_at=dt.datetime.now().strftime("%Y-%m-%d %H:%M")))
+    out = pd.DataFrame(rows_)
+    if out.empty:
+        print(f"no finished games with starters on {date} (data refreshed?)")
+        return out
+    f = _path("predictions_starters.csv")
+    old = pd.read_csv(f) if os.path.exists(f) else pd.DataFrame(columns=out.columns)
+    out = out[~out.game.isin(old.game)]
+    pd.concat([old, out], ignore_index=True).to_csv(f, index=False)
+    return out
+
+
+def predict_day(date=None, s=None, pos=None, info=None, refit_every=1, chemistry=True):
+    """Home-win probabilities (overtime included) of the games of `date` (default: today); appended to
+    predictions.csv. Ratings use the season's games up to the refit date (every `refit_every` days)."""
+    date = pd.Timestamp(date or dt.date.today()).strftime("%Y-%m-%d")
+    model, sch, upto = _model_for(date, s, pos, info, refit_every, chemistry)
+    today = sch[sch.date == date]
+    if today.empty:
+        print(f"no games on {date}")
+        return pd.DataFrame()
     lam = np.array([model.lam(h, a) for h, a in zip(today.home, today.away)])
     out = pd.DataFrame(dict(game=today.index, date=date, home=today.home.values, away=today.away.values,
                             p_model=p_home_win_ot(lam[:, 0], lam[:, 1]), lam_home=lam[:, 0], lam_away=lam[:, 1],
@@ -213,13 +284,15 @@ def compare(date=None, book=None, latest=True):
     return out.reindex(out["model - market"].abs().sort_values(ascending=False).index).round(1).reset_index(drop=True)
 
 
-def score(min_date=None, book=None, latest=False):
+def score(min_date=None, book=None, latest=False, starters=False):
     """Join predictions, lines and results; log-losses, paired difference and blend test against one book, or (default)
     the consensus of the books. Returns (summary, per-game table, per-book table).
     latest=False (primary, pre-registered): morning lines. latest=True (secondary, declared Dec. 18 before any game
-    was scored): each book's latest snapshot per game (evening if taken, else morning)."""
+    was scored): each book's latest snapshot per game (evening if taken, else morning).
+    starters=True: the model's predictions with the actual starting goalies (predictions_starters.csv); use with
+    latest=True for the near-equal-information comparison."""
     import statsmodels.api as sm
-    pr = pd.read_csv(_path("predictions.csv"))
+    pr = pd.read_csv(_path("predictions_starters.csv" if starters else "predictions.csv"))
     pr["p_model"] = p_home_win_ot(pr.lam_home, pr.lam_away)     # same rule for every row, whenever predicted
     od = pd.read_csv(_path("odds.csv"))
     od["dh"], od["da"] = implied(od.odds_home), implied(od.odds_away)
