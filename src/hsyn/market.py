@@ -12,6 +12,8 @@ Protocol, fixed before the first prediction:
   * Secondary analysis (declared Dec. 18, before any game was scored): the same tests against each book's latest
     snapshot (evening lines when taken), score(latest=True).
   * Data: the current season is refreshed every morning before predicting (refresh_current), from Dec. 19.
+    Dec. 18 was predicted on data frozen at Dec. 8: the scored test starts on Dec. 19, score(min_date="2026-12-19")
+    (decided Dec. 18, while that day's games were in progress).
   * Near-equal-information analysis (declared Dec. 18): after each game day, predict_with_starters recomputes that
     morning's prediction with the actual starting goalies; scored against the evening lines,
     score(latest=True, starters=True).
