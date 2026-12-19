@@ -70,7 +70,7 @@ def add_lines(lines, book, date=None, taken_at=None):
     if len(dup):
         print(f"already recorded for {book} (kept the first lines):", list(zip(dup.home, dup.away)))
         new = new[~new.set_index(k).index.isin(dup.set_index(k).index)]
-    pd.concat([old, new], ignore_index=True).to_csv(f, index=False)
+    (pd.concat([old, new], ignore_index=True) if len(old) else new).to_csv(f, index=False)
     print(f"{len(new)} games added to {f}")
     return new
 
@@ -228,7 +228,7 @@ def predict_with_starters(date, s=None, pos=None, info=None, refit_every=1, chem
     f = _path("predictions_starters.csv")
     old = pd.read_csv(f) if os.path.exists(f) else pd.DataFrame(columns=out.columns)
     out = out[~out.game.isin(old.game)]
-    pd.concat([old, out], ignore_index=True).to_csv(f, index=False)
+    (pd.concat([old, out], ignore_index=True) if len(old) else out).to_csv(f, index=False)
     return out
 
 
@@ -250,7 +250,7 @@ def predict_day(date=None, s=None, pos=None, info=None, refit_every=1, chemistry
     if old.game.isin(out.game).any():
         print("already predicted (kept the first prediction):", sorted(old.game[old.game.isin(out.game)]))
         out = out[~out.game.isin(old.game)]
-    pd.concat([old, out], ignore_index=True).to_csv(f, index=False)
+    (pd.concat([old, out], ignore_index=True) if len(old) else out).to_csv(f, index=False)
     return out
 
 
