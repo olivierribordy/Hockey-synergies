@@ -9,6 +9,8 @@ Protocol, fixed before the first prediction:
     (`refit_every` days); lineups come from each team's last game (coach mode).
   * Overtime and shootout: won in proportion to the teams' scoring rates (rule fixed on Dec. 18, before any game
     was scored; p_model is recomputed from lam_home / lam_away at scoring, so the first day follows it too).
+  * Secondary analysis (declared Dec. 18, before any game was scored): the same tests against each book's latest
+    snapshot (evening lines when taken), score(latest=True).
   * Scoring, at the end of the regular season: market probabilities with the margin removed proportionally, per
     book; the primary market is the consensus, the mean of the morning books' margin-free probabilities on each game
     (evening snapshots, books named '..._close', are scored separately);
@@ -211,9 +213,11 @@ def compare(date=None, book=None, latest=True):
     return out.reindex(out["model - market"].abs().sort_values(ascending=False).index).round(1).reset_index(drop=True)
 
 
-def score(min_date=None, book=None):
+def score(min_date=None, book=None, latest=False):
     """Join predictions, lines and results; log-losses, paired difference and blend test against one book, or (default)
-    the consensus of all books. Returns (summary, per-game table, per-book table)."""
+    the consensus of the books. Returns (summary, per-game table, per-book table).
+    latest=False (primary, pre-registered): morning lines. latest=True (secondary, declared Dec. 18 before any game
+    was scored): each book's latest snapshot per game (evening if taken, else morning)."""
     import statsmodels.api as sm
     pr = pd.read_csv(_path("predictions.csv"))
     pr["p_model"] = p_home_win_ot(pr.lam_home, pr.lam_away)     # same rule for every row, whenever predicted
@@ -243,7 +247,11 @@ def score(min_date=None, book=None):
 
     books = {bk: g.rename(columns={"p": "p_market"})[["date", "home", "away", "p_market", "margin"]]
              for bk, g in od.groupby("book")}
-    cons = (od[~od.book.str.endswith("_close")].groupby(["date", "home", "away"]).agg(p_market=("p", "mean"), margin=("margin", "mean"))
+    od["late"] = od.book.str.endswith("_close")
+    od["base"] = od.book.str.replace("_close$", "", regex=True)
+    use = (od.sort_values("late").groupby(["date", "home", "away", "base"], as_index=False).last() if latest
+           else od[~od.late])
+    cons = (use.groupby(["date", "home", "away"]).agg(p_market=("p", "mean"), margin=("margin", "mean"))
             .reset_index())
     per_book = pd.DataFrame({bk: evaluate(m)[0] for bk, m in books.items()}).T
     res, df = evaluate(books[book] if book else cons)
