@@ -163,7 +163,11 @@ def refresh_current(years, data_version, S=None):
     sch = schedule(S, refresh=True)
     done = sch.index[sch.state.isin(["OFF", "FINAL"])]
     pipeline.run_season(S, n_games=int(done.max()) % 10_000)     # games after the last final one are not requested
-    m = cache.memo(f"xg_glm_{data_version}", lambda: xg.fit_xg(years, write=False)[0].remove_data())
+    def _fit():
+        res = xg.fit_xg(years, write=False)[0]
+        res.remove_data()                     # in place: keeps the coefficients and the formula, drops the data
+        return res
+    m = cache.memo(f"xg_glm_{data_version}", _fit)
     x = xg.prep_xg(xg.load_shots([S]), seasons=years)
     x = xg.seq_adjust(x.assign(p=m.predict(x)))
     allx = pd.read_parquet(config.path("shots_x.parquet"))
