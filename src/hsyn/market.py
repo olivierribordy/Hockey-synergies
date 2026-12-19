@@ -184,9 +184,8 @@ def compare(date=None, book=None):
     pr = pr[pr.date == date].copy()
     pr["p_model"] = p_home_win_ot(pr.lam_home, pr.lam_away)
     od = pd.read_csv(_path("odds.csv"))
-    od = od[(od.date == date) & ~od.book.str.endswith("_close")]
-    if book:
-        od = od[od.book == book]
+    od = od[od.date == date]
+    od = od[od.book == book] if book else od[~od.book.str.endswith("_close")]   # '_close': evening snapshots
     od["dh"], od["da"] = implied(od.odds_home), implied(od.odds_away)
     od["p"] = (1 / od.dh) / (1 / od.dh + 1 / od.da)
     m = od.groupby(["home", "away"]).agg(p_market=("p", "mean"), p_min=("p", "min"), p_max=("p", "max"),
