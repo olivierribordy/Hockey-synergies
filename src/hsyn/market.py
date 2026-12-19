@@ -153,23 +153,17 @@ def p_home_win_ot(lh, la):
 
 def refresh_current(years, data_version, S=None):
     """Bring the current season's data up to date for the daily predictions: process every final game of S
-    (pipeline.run_season; raw files already downloaded are read from disk), then add xG to S's shots and stints with
-    the xG model frozen at `data_version` (fitted once on `years` and cached), and rebuild the shot table with goalies.
-    Earlier seasons and every model cached under `data_version` are untouched. Returns the new shot table."""
-    import statsmodels.api as sm  # noqa: F401  (unpickling the GLM)
+    (pipeline.run_season; raw files already downloaded are read from disk), refit the xG model on `years` (as in
+    notebook 01) and write xG to S's shots and stints only, then rebuild the shot table with goalies.
+    Earlier seasons' files and every model cached under `data_version` are untouched. Returns the new shot table."""
     from . import pipeline, xg
     from .finishing import shots_with_goalies
     S = S_CUR if S is None else S
     sch = schedule(S, refresh=True)
     done = sch.index[sch.state.isin(["OFF", "FINAL"])]
     pipeline.run_season(S, n_games=int(done.max()) % 10_000)     # games after the last final one are not requested
-    def _fit():
-        res = xg.fit_xg(years, write=False)[0]
-        res.remove_data()                     # in place: keeps the coefficients and the formula, drops the data
-        return res
-    m = cache.memo(f"xg_glm_{data_version}", _fit)
-    x = xg.prep_xg(xg.load_shots([S]), seasons=years)
-    x = xg.seq_adjust(x.assign(p=m.predict(x)))
+    _, fitted = xg.fit_xg(years, write=False)            # same xG model as notebook 01, refitted (minutes)
+    x = fitted[fitted.game // 1_000_000 == S]               # only the current season is written back
     allx = pd.read_parquet(config.path("shots_x.parquet"))
     allx = pd.concat([allx[allx.game // 1_000_000 != S], x[[c for c in allx.columns if c in x.columns]]],
                      ignore_index=True)
